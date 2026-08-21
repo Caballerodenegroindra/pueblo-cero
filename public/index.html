@@ -889,14 +889,7 @@ function animarPaso(m, avanza, dt) {
    otro— en algo que se publica es problema del que lo publica, no del modelo.
    Un personaje propio hecho en VRoid evita eso por completo. */
 
-/* El modelo se carga desde el Release de GitHub y no desde el propio
-   servidor. El motivo es práctico: GitHub no dejaba subir el archivo al
-   repositorio desde el celular, y los Releases sí lo aceptan.
-
-   Efecto secundario bueno: el archivo no viaja en cada despliegue de Railway
-   ni ocupa espacio en el repositorio. Si algún día lo cambiás, subís uno nuevo
-   al Release con el mismo nombre y el juego lo toma sin tocar código. */
-const RUTA_MODELO = 'https://github.com/Caballerodenegroindra/pueblo-cero/releases/download/modelo/personaje.glb';
+const RUTA_MODELO = 'modelos/personaje.glb';
 let modeloBase = null;         // escena del glb, para clonar
 let animacionesBase = null;
 let usarModelo = false;
@@ -905,11 +898,7 @@ function cargarModelo() {
   return new Promise(function (resolver) {
     if (typeof THREE.GLTFLoader === 'undefined') { resolver(false); return; }
 
-    const cargador = new THREE.GLTFLoader();
-    // El archivo viene de github.com, no de nuestro servidor. Sin esto, el
-    // navegador bloquea la lectura por seguridad de origen cruzado.
-    cargador.setCrossOrigin('anonymous');
-    cargador.load(
+    new THREE.GLTFLoader().load(
       RUTA_MODELO,
       function (glb) {
         modeloBase = glb.scene;
