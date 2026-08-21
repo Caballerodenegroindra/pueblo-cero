@@ -529,44 +529,84 @@ while (na < 150) {
 escena.add(imArbusto);
 
 /* ── Personajes ────────────────────────────────────────────────────────────
-   Proporciones de anime: la cabeza ocupa casi un sexto del alto total y el
-   cuerpo es fino. Esa relación es lo que más define el estilo — más que
-   cualquier detalle de la cara, que a la distancia de juego ni se ve.
+   La versión anterior se veía robótica y el motivo era el método, no el
+   detalle: cada parte era un cilindro cortado, y los cortes se leen como
+   juntas de una armadura. Acá se cambia el método.
 
-   Todo está hecho con esferas y cilindros que se afinan, nunca con cajas.
-   Un hombro redondeado y un brazo que adelgaza hacia la muñeca cambian la
-   lectura por completo aunque la geometría siga siendo simple.
+   El cuerpo es UNA superficie continua desde el cuello hasta el borde de la
+   falda, generada girando un perfil (`LatheGeometry`). No hay costuras porque
+   no hay piezas: hay un solo contorno curvo.
 
-   Lo que NO se puede hacer así, para que quede dicho: cara con expresiones,
-   pelo que cae de verdad y ropa con pliegues. Eso necesita un modelo
-   esculpido en Blender con su esqueleto. Esto es un estilo parecido, no el
-   mismo personaje.
+   El pelo se construye barriendo un círculo que se afina a lo largo de una
+   curva suave ([mechaGeometria]). Eso da mechones que nacen gruesos en la
+   cabeza y terminan en punta, siguiendo una trayectoria hacia atrás y hacia
+   abajo. Es lo que separa "pelo" de "tubos pegados a una cabeza".
 
-   Los colores de pelo y ropa vienen de afuera para que dos jugadores no se
-   vean iguales. */
+   Nada usa `flatShading`: las normales suavizadas son la mitad del trabajo
+   para que deje de parecer poliédrico.
+
+   Lo que sigue sin poder hacerse así: cara con expresiones y pelo que reaccione
+   de verdad al movimiento. Eso necesita un modelo esculpido con su esqueleto. */
 
 const PELOS = [0x4fd6cf, 0xf27fb0, 0xf4d35e, 0x8b5cf6, 0x2b2b33, 0xe86a3a, 0xf5f0e6, 0x4a7fd6];
-
-function cil(rArriba, rAbajo, alto, color, segmentos) {
-  return new THREE.Mesh(
-    new THREE.CylinderGeometry(rArriba, rAbajo, alto, segmentos || 10),
-    new THREE.MeshLambertMaterial({ color: color })
-  );
-}
-function esf(r, color, sx, sy, sz) {
-  const m = new THREE.Mesh(
-    new THREE.SphereGeometry(r, 12, 9),
-    new THREE.MeshLambertMaterial({ color: color })
-  );
-  m.scale.set(sx || 1, sy || 1, sz || 1);
-  return m;
-}
-
 const PIEL = 0xf6dcc4;
+
+/**
+ * Un mechón: círculo que se afina barrido a lo largo de una curva.
+ *
+ * Three.js trae `TubeGeometry`, pero el radio es constante y un pelo de grosor
+ * uniforme parece una manguera. Acá el radio se reduce hacia la punta, que es
+ * lo que hace que se lea como cabello.
+ */
+function mechaGeometria(puntos, rBase, rPunta, largoSeg, lados) {
+  const curva = new THREE.CatmullRomCurve3(puntos);
+  const marcos = curva.computeFrenetFrames(largoSeg, false);
+  const vertices = [], normales = [], indices = [];
+
+  for (let i = 0; i <= largoSeg; i++) {
+    const t = i / largoSeg;
+    const centro = curva.getPointAt(t);
+    const N = marcos.normals[i], B = marcos.binormals[i];
+    // Afinado con curva, no lineal: el pelo mantiene grosor un buen tramo y
+    // recién cerca del final se afila. Lineal se ve como un cono.
+    const r = rPunta + (rBase - rPunta) * Math.pow(1 - t, 1.6);
+
+    for (let j = 0; j <= lados; j++) {
+      const a = (j / lados) * Math.PI * 2;
+      const sx = Math.cos(a), sy = Math.sin(a);
+      const nx = N.x * sx + B.x * sy;
+      const ny = N.y * sx + B.y * sy;
+      const nz = N.z * sx + B.z * sy;
+      vertices.push(centro.x + nx * r, centro.y + ny * r, centro.z + nz * r);
+      normales.push(nx, ny, nz);
+    }
+  }
+
+  for (let i = 0; i < largoSeg; i++) {
+    for (let j = 0; j < lados; j++) {
+      const a = i * (lados + 1) + j;
+      const b = a + lados + 1;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(normales, 3));
+  g.setIndex(indices);
+  return g;
+}
+
+function V(x, y, z) { return new THREE.Vector3(x, y, z); }
 
 function crearMuñeco(colorRopa, colorPelo) {
   const g = new THREE.Group();
   const pelo = colorPelo === undefined ? PELOS[0] : colorPelo;
+
+  const matPiel  = new THREE.MeshLambertMaterial({ color: PIEL });
+  const matRopa  = new THREE.MeshLambertMaterial({ color: colorRopa });
+  const matPelo  = new THREE.MeshLambertMaterial({ color: pelo });
+  const matMedia = new THREE.MeshLambertMaterial({ color: 0x2a2a33 });
 
   function poner(malla, x, y, z, padre) {
     malla.position.set(x, y, z);
@@ -575,76 +615,189 @@ function crearMuñeco(colorRopa, colorPelo) {
     return malla;
   }
 
-  /* Piernas: muslo que se afina hacia la rodilla, media oscura y botita.
-     Se agrupan para poder girarlas desde la cadera y no desde el centro. */
-  function pierna(lado) {
-    const p = new THREE.Group();
-    p.position.set(lado * 0.16, 0.92, 0);
-    poner(cil(0.115, 0.085, 0.52, 0x2a2a33), 0, -0.26, 0, p);
-    poner(cil(0.085, 0.075, 0.42, 0x2a2a33), 0, -0.71, 0, p);
-    poner(esf(0.1, 0x2a2a33), 0, -0.52, 0, p);              // rodilla
-    poner(esf(0.11, 0xf0f0f4, 1.1, 0.7, 1.5), 0, -0.93, 0.03, p);  // botita
-    g.add(p);
-    return p;
-  }
-  const piernaIzq = pierna(-1), piernaDer = pierna(1);
+  /* ── Cuerpo: un solo contorno girado ────────────────────────────────────
+     Cada punto es (radio, altura). Leído de abajo hacia arriba: borde de la
+     falda, subida a la cintura, pecho y cuello. Que sea continuo es lo que
+     evita las juntas. */
+  const perfil = [
+    new THREE.Vector2(0.001, 0.86),
+    new THREE.Vector2(0.30, 0.88),
+    new THREE.Vector2(0.42, 0.95),   // vuelo de la falda
+    new THREE.Vector2(0.36, 1.06),
+    new THREE.Vector2(0.21, 1.14),   // cadera
+    new THREE.Vector2(0.175, 1.30),  // cintura
+    new THREE.Vector2(0.205, 1.48),
+    new THREE.Vector2(0.215, 1.60),  // pecho
+    new THREE.Vector2(0.185, 1.70),
+    new THREE.Vector2(0.115, 1.76),  // hombros
+    new THREE.Vector2(0.072, 1.82),  // cuello
+    new THREE.Vector2(0.070, 1.90)
+  ];
+  const cuerpo = new THREE.Mesh(new THREE.LatheGeometry(perfil, 22), matRopa);
+  cuerpo.castShadow = true; cuerpo.receiveShadow = true;
+  g.add(cuerpo);
 
-  /* Falda: un cono abierto. Es la pieza que más hace por la silueta. */
-  poner(new THREE.Mesh(
-    new THREE.CylinderGeometry(0.19, 0.42, 0.3, 14, 1, true),
-    new THREE.MeshLambertMaterial({ color: 0x23232b, side: THREE.DoubleSide })
-  ), 0, 1.05, 0);
+  // La falda, en otro color, superpuesta al mismo contorno.
+  const faldaPerfil = [
+    new THREE.Vector2(0.30, 0.875),
+    new THREE.Vector2(0.425, 0.945),
+    new THREE.Vector2(0.365, 1.06),
+    new THREE.Vector2(0.215, 1.14)
+  ];
+  const falda = new THREE.Mesh(new THREE.LatheGeometry(faldaPerfil, 22), matMedia);
+  falda.castShadow = true;
+  g.add(falda);
 
-  /* Torso afinado en la cintura y hombros redondeados. */
-  poner(cil(0.2, 0.17, 0.46, colorRopa), 0, 1.4, 0);
-  poner(esf(0.185, colorRopa, 1, 0.8, 0.85), 0, 1.62, 0);
-  poner(cil(0.075, 0.075, 0.1, PIEL), 0, 1.75, 0);          // cuello
+  poner(new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.2, 0.02), new THREE.MeshLambertMaterial({ color: 0x2f6ea8 })), 0, 1.5, 0.2);
 
-  /* Corbata: un detalle chico que ubica el estilo enseguida. */
-  poner(new THREE.Mesh(
-    new THREE.BoxGeometry(0.07, 0.22, 0.03),
-    new THREE.MeshLambertMaterial({ color: 0x2f6ea8 })
-  ), 0, 1.52, 0.17);
-
+  /* ── Brazos ─────────────────────────────────────────────────────────────
+     También barridos: una curva suave del hombro a la mano, sin cortes. */
   function brazo(lado) {
     const b = new THREE.Group();
-    b.position.set(lado * 0.21, 1.66, 0);
-    poner(esf(0.075, colorRopa), 0, 0, 0, b);               // hombro
-    poner(cil(0.062, 0.05, 0.36, PIEL), 0, -0.2, 0, b);
-    poner(cil(0.05, 0.045, 0.32, PIEL), 0, -0.53, 0, b);
-    poner(esf(0.055, PIEL), 0, -0.71, 0, b);                // mano
+    b.position.set(lado * 0.17, 1.72, 0);
+    const m = new THREE.Mesh(mechaGeometria([
+      V(0, 0, 0), V(lado * 0.045, -0.22, 0.01), V(lado * 0.05, -0.45, 0.02), V(lado * 0.04, -0.66, 0.01)
+    ], 0.072, 0.045, 10, 8), matPiel);
+    m.castShadow = true;
+    b.add(m);
+    const mano = new THREE.Mesh(new THREE.SphereGeometry(0.052, 10, 8), matPiel);
+    mano.position.set(lado * 0.04, -0.68, 0.01);
+    mano.castShadow = true;
+    b.add(mano);
     g.add(b);
     return b;
   }
   const brazoIzq = brazo(-1), brazoDer = brazo(1);
 
-  /* Cabeza: grande y algo achatada atrás, como en el dibujo. */
+  /* ── Piernas ───────────────────────────────────────────────────────────── */
+  function pierna(lado) {
+    const p = new THREE.Group();
+    p.position.set(lado * 0.14, 0.95, 0);
+    const m = new THREE.Mesh(mechaGeometria([
+      V(0, 0, 0), V(lado * 0.012, -0.3, 0.01), V(lado * 0.01, -0.62, 0.0), V(0, -0.88, 0.01)
+    ], 0.105, 0.062, 10, 8), matMedia);
+    m.castShadow = true;
+    p.add(m);
+    const bota = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), new THREE.MeshLambertMaterial({ color: 0xf0f0f4 }));
+    bota.scale.set(1.05, 0.85, 1.6);
+    bota.position.set(0, -0.92, 0.028);
+    bota.castShadow = true;
+    p.add(bota);
+    g.add(p);
+    return p;
+  }
+  const piernaIzq = pierna(-1), piernaDer = pierna(1);
+
+  /* ── Cabeza ────────────────────────────────────────────────────────────── */
   const cabeza = new THREE.Group();
   cabeza.position.set(0, 2.02, 0);
-  poner(esf(0.27, PIEL, 1, 1.06, 0.95), 0, 0, 0, cabeza);
 
-  // Ojos: dos óvalos oscuros. Sin boca ni nariz a propósito: a la distancia
-  // de juego, una cara con detalles se convierte en una mancha sucia.
-  poner(esf(0.055, 0x1b2430, 0.75, 1.25, 0.5), -0.1, 0.02, 0.235, cabeza);
-  poner(esf(0.055, 0x1b2430, 0.75, 1.25, 0.5), 0.1, 0.02, 0.235, cabeza);
-  poner(esf(0.02, 0xffffff, 1, 1, 0.5), -0.115, 0.06, 0.26, cabeza);
-  poner(esf(0.02, 0xffffff, 1, 1, 0.5), 0.085, 0.06, 0.26, cabeza);
+  const craneo = new THREE.Mesh(new THREE.SphereGeometry(0.26, 20, 16), matPiel);
+  craneo.scale.set(1, 1.08, 0.96);
+  craneo.castShadow = true;
+  cabeza.add(craneo);
 
-  // Pelo: casquete, flequillo y dos mechones al costado de la cara.
-  poner(esf(0.29, pelo, 1, 1.02, 1), 0, 0.03, -0.01, cabeza);
-  poner(esf(0.28, pelo, 1, 0.5, 1), 0, 0.18, 0.02, cabeza);
-  poner(esf(0.09, pelo, 0.6, 1.9, 0.6), -0.235, -0.1, 0.12, cabeza);
-  poner(esf(0.09, pelo, 0.6, 1.9, 0.6), 0.235, -0.1, 0.12, cabeza);
+  // Ojos grandes, sin boca ni nariz: a la distancia de juego los detalles
+  // chicos se convierten en suciedad, no en cara.
+  function ojo(lado) {
+    const o = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 10), new THREE.MeshLambertMaterial({ color: 0x1b2430 }));
+    o.scale.set(0.8, 1.3, 0.42);
+    o.position.set(lado * 0.098, 0.015, 0.235);
+    cabeza.add(o);
+    const brillo = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+    brillo.position.set(lado * 0.098 - lado * 0.016, 0.055, 0.262);
+    cabeza.add(brillo);
+  }
+  ojo(-1); ojo(1);
+
+  /* ── Pelo ────────────────────────────────────────────────────────────────
+     Mucho volumen y todo hacia atrás, como pediste. Tres capas:
+
+       1. el casquete, que tapa el cráneo
+       2. una masa grande que crece hacia atrás y hacia abajo
+       3. mechones barridos que salen de la nuca y caen por la espalda
+
+     Van en un grupo aparte para poder moverlos juntos al caminar. */
+  const peloGrupo = new THREE.Group();
+
+  const casquete = new THREE.Mesh(new THREE.SphereGeometry(0.285, 20, 16), matPelo);
+  casquete.scale.set(1.02, 1.06, 1.02);
+  casquete.position.set(0, 0.018, -0.012);
+  casquete.castShadow = true;
+  peloGrupo.add(casquete);
+
+  // Flequillo: media esfera achatada adelante.
+  const flequillo = new THREE.Mesh(new THREE.SphereGeometry(0.275, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55), matPelo);
+  flequillo.position.set(0, 0.055, 0.02);
+  flequillo.scale.set(1.03, 0.85, 1.05);
+  flequillo.castShadow = true;
+  peloGrupo.add(flequillo);
+
+  // La masa de atrás: alargada hacia -Z y hacia abajo. Es lo que da el
+  // "mucho pelo" de un vistazo.
+  const masa = new THREE.Mesh(new THREE.SphereGeometry(0.27, 18, 14), matPelo);
+  masa.scale.set(1.12, 1.55, 1.45);
+  masa.position.set(0, -0.16, -0.16);
+  masa.castShadow = true;
+  peloGrupo.add(masa);
+
+  // Mechones que caen por la espalda. Cada uno con su propia curva y largo:
+  // si fueran iguales se verían como cerdas de un cepillo.
+  const largos = [
+    { x: -0.20, giro: -0.16, largo: 1.30, r: 0.085 },
+    { x: -0.10, giro: -0.06, largo: 1.52, r: 0.095 },
+    { x:  0.00, giro:  0.00, largo: 1.62, r: 0.105 },
+    { x:  0.10, giro:  0.06, largo: 1.50, r: 0.095 },
+    { x:  0.20, giro:  0.16, largo: 1.28, r: 0.085 }
+  ];
+  for (let i = 0; i < largos.length; i++) {
+    const m = largos[i];
+    const mecha = new THREE.Mesh(mechaGeometria([
+      V(m.x, -0.02, -0.16),
+      V(m.x * 1.25, -0.42, -0.30),
+      V(m.x * 1.35, -0.90, -0.26),
+      V(m.x * 1.2 + m.giro, -m.largo, -0.14)
+    ], m.r, 0.022, 14, 8), matPelo);
+    mecha.castShadow = true;
+    peloGrupo.add(mecha);
+  }
+
+  // Mechones al costado de la cara, hacia adelante: enmarcan y evitan que la
+  // cabeza se vea pelada de frente.
+  for (let lado = -1; lado <= 1; lado += 2) {
+    const lat = new THREE.Mesh(mechaGeometria([
+      V(lado * 0.21, 0.10, 0.05),
+      V(lado * 0.25, -0.16, 0.12),
+      V(lado * 0.24, -0.46, 0.10),
+      V(lado * 0.21, -0.72, 0.05)
+    ], 0.072, 0.018, 10, 8), matPelo);
+    lat.castShadow = true;
+    peloGrupo.add(lat);
+  }
+
+  cabeza.add(peloGrupo);
   g.add(cabeza);
 
-  /* Coletas. Cuelgan de la cabeza y se mueven con retraso: es el detalle que
-     más vida da, porque delata que hay peso y no una pieza rígida. */
+  /* ── Coletas ─────────────────────────────────────────────────────────────
+     Largas y hacia atrás. Cuelgan de su propio grupo para que se muevan con
+     retraso respecto del cuerpo: eso es lo que las hace parecer pesadas. */
   function cola(lado) {
     const c = new THREE.Group();
-    c.position.set(lado * 0.24, 2.14, -0.06);
-    poner(esf(0.07, 0x9aa4b2), 0, 0, 0, c);                 // atadura
-    poner(cil(0.075, 0.045, 0.85, pelo, 8), 0, -0.45, 0, c);
-    poner(cil(0.045, 0.02, 0.6, pelo, 8), 0, -1.1, 0, c);
+    c.position.set(lado * 0.23, 2.13, -0.10);
+
+    const atadura = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), new THREE.MeshLambertMaterial({ color: 0x9aa4b2 }));
+    atadura.castShadow = true;
+    c.add(atadura);
+
+    const m = new THREE.Mesh(mechaGeometria([
+      V(0, -0.02, 0),
+      V(lado * 0.10, -0.45, -0.16),
+      V(lado * 0.14, -1.00, -0.14),
+      V(lado * 0.12, -1.55, -0.02)
+    ], 0.09, 0.02, 16, 8), matPelo);
+    m.castShadow = true;
+    c.add(m);
+
     g.add(c);
     return c;
   }
@@ -652,7 +805,8 @@ function crearMuñeco(colorRopa, colorPelo) {
   return {
     grupo: g,
     partes: {
-      cabeza: cabeza, brazoIzq: brazoIzq, brazoDer: brazoDer,
+      cabeza: cabeza, pelo: peloGrupo,
+      brazoIzq: brazoIzq, brazoDer: brazoDer,
       piernaIzq: piernaIzq, piernaDer: piernaDer,
       colaIzq: cola(-1), colaDer: cola(1)
     },
@@ -671,20 +825,23 @@ function animarPaso(m, avanza, dt) {
     p.brazoDer.rotation.x = -b;
     p.piernaIzq.rotation.x = -b;
     p.piernaDer.rotation.x = b;
-    p.cabeza.position.y = m.alturaCabeza + Math.abs(Math.sin(m.paso)) * 0.03;
+    p.cabeza.position.y = m.alturaCabeza + Math.abs(Math.sin(m.paso)) * 0.025;
   } else {
     p.brazoIzq.rotation.x *= 0.86; p.brazoDer.rotation.x *= 0.86;
     p.piernaIzq.rotation.x *= 0.86; p.piernaDer.rotation.x *= 0.86;
     p.cabeza.position.y += (m.alturaCabeza - p.cabeza.position.y) * 0.2;
   }
 
-  // Las coletas siguen al paso con retraso y hacia afuera. Que vayan atrasadas
-  // respecto del cuerpo es justamente lo que las hace parecer pesadas.
-  const vaivén = Math.sin(m.paso - 0.9) * 0.32 * avanza;
-  p.colaIzq.rotation.x = 0.12 + vaivén;
-  p.colaDer.rotation.x = 0.12 + vaivén;
-  p.colaIzq.rotation.z = 0.14 + Math.sin(m.paso * 0.7) * 0.06 * avanza;
-  p.colaDer.rotation.z = -0.14 - Math.sin(m.paso * 0.7) * 0.06 * avanza;
+  // El pelo y las coletas van atrasados respecto del paso. Ese retraso es todo
+  // el truco: si se movieran en el mismo instante que el cuerpo, se verían
+  // rígidos y pegados; yendo tarde, parecen tener peso.
+  const vaivén = Math.sin(m.paso - 1.1) * 0.22 * avanza;
+  p.pelo.rotation.x = vaivén * 0.5;
+  p.colaIzq.rotation.x = 0.10 + vaivén;
+  p.colaDer.rotation.x = 0.10 + vaivén;
+  const abrir = Math.sin(m.paso * 0.6) * 0.05 * avanza;
+  p.colaIzq.rotation.z = 0.10 + abrir;
+  p.colaDer.rotation.z = -0.10 - abrir;
 }
 
 const yo = crearMuñeco(0x2f6ea8, PELOS[0]);

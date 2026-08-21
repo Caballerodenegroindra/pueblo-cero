@@ -45,9 +45,17 @@ que pasar a decidir él dónde está cada uno.
 
 ## Personajes
 
-Estilo anime: cabeza grande, cuerpo esbelto, falda, corbata y coletas que se
-mueven con retraso al caminar. Todo con esferas y cilindros que se afinan,
-ninguna caja.
+Estilo anime: cabeza grande, cuerpo esbelto, falda, corbata, mucho pelo hacia
+atrás y coletas largas que se mueven con retraso al caminar.
+
+El cuerpo es **una sola superficie continua** desde el cuello hasta el borde de
+la falda, generada girando un perfil. No hay piezas pegadas, así que no hay
+costuras que se lean como juntas de armadura — que era lo que hacía ver
+robótica la versión anterior.
+
+El pelo se arma barriendo un círculo que se afina a lo largo de una curva: nace
+grueso en la cabeza y termina en punta. Cinco mechones caen por la espalda, cada
+uno con su curva y su largo; si fueran iguales se verían como cerdas de cepillo.
 
 Cada jugador recibe un color de ropa del servidor y un color de pelo derivado de
 su identificador, así dos personas nunca se ven iguales.
