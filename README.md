@@ -42,3 +42,17 @@ El servidor **reparte** posiciones: no simula el mundo ni valida el movimiento.
 Para un prototipo entre conocidos alcanza, pero significa que alguien podría
 trucar su posición. Cuando el juego tenga economía y robos, el servidor tiene
 que pasar a decidir él dónde está cada uno.
+
+## Personajes
+
+Estilo anime: cabeza grande, cuerpo esbelto, falda, corbata y coletas que se
+mueven con retraso al caminar. Todo con esferas y cilindros que se afinan,
+ninguna caja.
+
+Cada jugador recibe un color de ropa del servidor y un color de pelo derivado de
+su identificador, así dos personas nunca se ven iguales.
+
+**Lo que este método no puede dar:** cara con expresiones, pelo que caiga de
+verdad y ropa con pliegues. Eso necesita un modelo esculpido en Blender con su
+esqueleto, y es un trabajo aparte. Esto es un estilo parecido, no un personaje
+existente.

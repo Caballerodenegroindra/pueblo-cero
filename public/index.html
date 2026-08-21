@@ -528,79 +528,166 @@ while (na < 150) {
 }
 escena.add(imArbusto);
 
-/* ── Muñecos ───────────────────────────────────────────────────────────────
-   La misma función arma el tuyo y el de los demás. Que sean idénticos importa
-   más de lo que parece: si tu muñeco se ve distinto al del resto, deja de
-   sentirse que están en el mismo lugar. */
-function crearMuñeco(colorRopa) {
-  const g = new THREE.Group();
+/* ── Personajes ────────────────────────────────────────────────────────────
+   Proporciones de anime: la cabeza ocupa casi un sexto del alto total y el
+   cuerpo es fino. Esa relación es lo que más define el estilo — más que
+   cualquier detalle de la cara, que a la distancia de juego ni se ve.
 
-  function parte(ancho, alto, largo, color, x, y, z) {
-    const m = new THREE.Mesh(
-      new THREE.BoxGeometry(ancho, alto, largo),
-      new THREE.MeshLambertMaterial({ color: color })
-    );
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    g.add(m);
-    return m;
+   Todo está hecho con esferas y cilindros que se afinan, nunca con cajas.
+   Un hombro redondeado y un brazo que adelgaza hacia la muñeca cambian la
+   lectura por completo aunque la geometría siga siendo simple.
+
+   Lo que NO se puede hacer así, para que quede dicho: cara con expresiones,
+   pelo que cae de verdad y ropa con pliegues. Eso necesita un modelo
+   esculpido en Blender con su esqueleto. Esto es un estilo parecido, no el
+   mismo personaje.
+
+   Los colores de pelo y ropa vienen de afuera para que dos jugadores no se
+   vean iguales. */
+
+const PELOS = [0x4fd6cf, 0xf27fb0, 0xf4d35e, 0x8b5cf6, 0x2b2b33, 0xe86a3a, 0xf5f0e6, 0x4a7fd6];
+
+function cil(rArriba, rAbajo, alto, color, segmentos) {
+  return new THREE.Mesh(
+    new THREE.CylinderGeometry(rArriba, rAbajo, alto, segmentos || 10),
+    new THREE.MeshLambertMaterial({ color: color })
+  );
+}
+function esf(r, color, sx, sy, sz) {
+  const m = new THREE.Mesh(
+    new THREE.SphereGeometry(r, 12, 9),
+    new THREE.MeshLambertMaterial({ color: color })
+  );
+  m.scale.set(sx || 1, sy || 1, sz || 1);
+  return m;
+}
+
+const PIEL = 0xf6dcc4;
+
+function crearMuñeco(colorRopa, colorPelo) {
+  const g = new THREE.Group();
+  const pelo = colorPelo === undefined ? PELOS[0] : colorPelo;
+
+  function poner(malla, x, y, z, padre) {
+    malla.position.set(x, y, z);
+    malla.castShadow = true;
+    (padre || g).add(malla);
+    return malla;
   }
 
-  parte(1.1, 1.4, 0.6, colorRopa, 0, 1.5, 0);
-  const partes = {
-    cabeza:    parte(0.85, 0.85, 0.85, 0xd9a678, 0, 2.6, 0),
-    brazoIzq:  parte(0.34, 1.2, 0.34, 0xd9a678, -0.72, 1.6, 0),
-    brazoDer:  parte(0.34, 1.2, 0.34, 0xd9a678, 0.72, 1.6, 0),
-    piernaIzq: parte(0.42, 1.2, 0.42, 0x39424f, -0.3, 0.4, 0),
-    piernaDer: parte(0.42, 1.2, 0.42, 0x39424f, 0.3, 0.4, 0)
+  /* Piernas: muslo que se afina hacia la rodilla, media oscura y botita.
+     Se agrupan para poder girarlas desde la cadera y no desde el centro. */
+  function pierna(lado) {
+    const p = new THREE.Group();
+    p.position.set(lado * 0.16, 0.92, 0);
+    poner(cil(0.115, 0.085, 0.52, 0x2a2a33), 0, -0.26, 0, p);
+    poner(cil(0.085, 0.075, 0.42, 0x2a2a33), 0, -0.71, 0, p);
+    poner(esf(0.1, 0x2a2a33), 0, -0.52, 0, p);              // rodilla
+    poner(esf(0.11, 0xf0f0f4, 1.1, 0.7, 1.5), 0, -0.93, 0.03, p);  // botita
+    g.add(p);
+    return p;
+  }
+  const piernaIzq = pierna(-1), piernaDer = pierna(1);
+
+  /* Falda: un cono abierto. Es la pieza que más hace por la silueta. */
+  poner(new THREE.Mesh(
+    new THREE.CylinderGeometry(0.19, 0.42, 0.3, 14, 1, true),
+    new THREE.MeshLambertMaterial({ color: 0x23232b, side: THREE.DoubleSide })
+  ), 0, 1.05, 0);
+
+  /* Torso afinado en la cintura y hombros redondeados. */
+  poner(cil(0.2, 0.17, 0.46, colorRopa), 0, 1.4, 0);
+  poner(esf(0.185, colorRopa, 1, 0.8, 0.85), 0, 1.62, 0);
+  poner(cil(0.075, 0.075, 0.1, PIEL), 0, 1.75, 0);          // cuello
+
+  /* Corbata: un detalle chico que ubica el estilo enseguida. */
+  poner(new THREE.Mesh(
+    new THREE.BoxGeometry(0.07, 0.22, 0.03),
+    new THREE.MeshLambertMaterial({ color: 0x2f6ea8 })
+  ), 0, 1.52, 0.17);
+
+  function brazo(lado) {
+    const b = new THREE.Group();
+    b.position.set(lado * 0.21, 1.66, 0);
+    poner(esf(0.075, colorRopa), 0, 0, 0, b);               // hombro
+    poner(cil(0.062, 0.05, 0.36, PIEL), 0, -0.2, 0, b);
+    poner(cil(0.05, 0.045, 0.32, PIEL), 0, -0.53, 0, b);
+    poner(esf(0.055, PIEL), 0, -0.71, 0, b);                // mano
+    g.add(b);
+    return b;
+  }
+  const brazoIzq = brazo(-1), brazoDer = brazo(1);
+
+  /* Cabeza: grande y algo achatada atrás, como en el dibujo. */
+  const cabeza = new THREE.Group();
+  cabeza.position.set(0, 2.02, 0);
+  poner(esf(0.27, PIEL, 1, 1.06, 0.95), 0, 0, 0, cabeza);
+
+  // Ojos: dos óvalos oscuros. Sin boca ni nariz a propósito: a la distancia
+  // de juego, una cara con detalles se convierte en una mancha sucia.
+  poner(esf(0.055, 0x1b2430, 0.75, 1.25, 0.5), -0.1, 0.02, 0.235, cabeza);
+  poner(esf(0.055, 0x1b2430, 0.75, 1.25, 0.5), 0.1, 0.02, 0.235, cabeza);
+  poner(esf(0.02, 0xffffff, 1, 1, 0.5), -0.115, 0.06, 0.26, cabeza);
+  poner(esf(0.02, 0xffffff, 1, 1, 0.5), 0.085, 0.06, 0.26, cabeza);
+
+  // Pelo: casquete, flequillo y dos mechones al costado de la cara.
+  poner(esf(0.29, pelo, 1, 1.02, 1), 0, 0.03, -0.01, cabeza);
+  poner(esf(0.28, pelo, 1, 0.5, 1), 0, 0.18, 0.02, cabeza);
+  poner(esf(0.09, pelo, 0.6, 1.9, 0.6), -0.235, -0.1, 0.12, cabeza);
+  poner(esf(0.09, pelo, 0.6, 1.9, 0.6), 0.235, -0.1, 0.12, cabeza);
+  g.add(cabeza);
+
+  /* Coletas. Cuelgan de la cabeza y se mueven con retraso: es el detalle que
+     más vida da, porque delata que hay peso y no una pieza rígida. */
+  function cola(lado) {
+    const c = new THREE.Group();
+    c.position.set(lado * 0.24, 2.14, -0.06);
+    poner(esf(0.07, 0x9aa4b2), 0, 0, 0, c);                 // atadura
+    poner(cil(0.075, 0.045, 0.85, pelo, 8), 0, -0.45, 0, c);
+    poner(cil(0.045, 0.02, 0.6, pelo, 8), 0, -1.1, 0, c);
+    g.add(c);
+    return c;
+  }
+
+  return {
+    grupo: g,
+    partes: {
+      cabeza: cabeza, brazoIzq: brazoIzq, brazoDer: brazoDer,
+      piernaIzq: piernaIzq, piernaDer: piernaDer,
+      colaIzq: cola(-1), colaDer: cola(1)
+    },
+    paso: 0,
+    alturaCabeza: 2.02
   };
-
-  return { grupo: g, partes: partes, paso: 0 };
 }
 
-/** Cartelito con el nombre, siempre de frente a la cámara. */
-function crearCartel(texto) {
-  const lienzo = document.createElement('canvas');
-  lienzo.width = 256; lienzo.height = 64;
-  const ctx = lienzo.getContext('2d');
-  ctx.fillStyle = 'rgba(15,13,10,.72)';
-  ctx.fillRect(0, 12, 256, 40);
-  ctx.font = 'bold 26px ui-monospace, Menlo, monospace';
-  ctx.fillStyle = '#f2ece0';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(texto, 128, 33);
-
-  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
-    map: new THREE.CanvasTexture(lienzo),
-    // Sin profundidad: el nombre se ve aunque el muñeco esté detrás de un
-    // árbol. Perder de vista a alguien porque un arbusto tapa su cartel sería
-    // peor que la pequeña trampa de verlo a través.
-    depthTest: false, transparent: true
-  }));
-  sprite.scale.set(3.2, 0.8, 1);
-  sprite.position.y = 3.6;
-  return sprite;
-}
-
-/** Balanceo de brazos y piernas. Vale para el tuyo y para los remotos. */
+/** Balanceo al caminar. Vale para el propio y para los remotos. */
 function animarPaso(m, avanza, dt) {
   const p = m.partes;
   if (avanza > 0.06) {
-    m.paso += dt * 11 * avanza;
-    const b = Math.sin(m.paso) * 0.55 * avanza;
+    m.paso += dt * 9 * avanza;
+    const b = Math.sin(m.paso) * 0.5 * avanza;
     p.brazoIzq.rotation.x = b;
     p.brazoDer.rotation.x = -b;
     p.piernaIzq.rotation.x = -b;
     p.piernaDer.rotation.x = b;
-    p.cabeza.position.y = 2.6 + Math.abs(Math.sin(m.paso)) * 0.045;
+    p.cabeza.position.y = m.alturaCabeza + Math.abs(Math.sin(m.paso)) * 0.03;
   } else {
-    p.brazoIzq.rotation.x *= 0.85; p.brazoDer.rotation.x *= 0.85;
-    p.piernaIzq.rotation.x *= 0.85; p.piernaDer.rotation.x *= 0.85;
+    p.brazoIzq.rotation.x *= 0.86; p.brazoDer.rotation.x *= 0.86;
+    p.piernaIzq.rotation.x *= 0.86; p.piernaDer.rotation.x *= 0.86;
+    p.cabeza.position.y += (m.alturaCabeza - p.cabeza.position.y) * 0.2;
   }
+
+  // Las coletas siguen al paso con retraso y hacia afuera. Que vayan atrasadas
+  // respecto del cuerpo es justamente lo que las hace parecer pesadas.
+  const vaivén = Math.sin(m.paso - 0.9) * 0.32 * avanza;
+  p.colaIzq.rotation.x = 0.12 + vaivén;
+  p.colaDer.rotation.x = 0.12 + vaivén;
+  p.colaIzq.rotation.z = 0.14 + Math.sin(m.paso * 0.7) * 0.06 * avanza;
+  p.colaDer.rotation.z = -0.14 - Math.sin(m.paso * 0.7) * 0.06 * avanza;
 }
 
-const yo = crearMuñeco(0x2f6ea8);
+const yo = crearMuñeco(0x2f6ea8, PELOS[0]);
 const jugador = yo.grupo;
 jugador.position.set(0, 0, 16);
 escena.add(jugador);
@@ -745,7 +832,9 @@ socket.on('estado', function (lista) {
 
     let r = remotos.get(id);
     if (!r) {
-      const m = crearMuñeco(f[2]);
+      // El color del pelo sale del identificador: siempre el mismo para
+      // la misma persona, sin que el servidor tenga que mandarlo.
+      const m = crearMuñeco(f[2], PELOS[(f[0].charCodeAt(0) + f[0].charCodeAt(1)) % PELOS.length]);
       const cartel = crearCartel(f[1]);
       escena.add(m.grupo); escena.add(cartel);
       // Aparece directamente en su sitio, sin deslizarse desde el origen del
@@ -801,7 +890,7 @@ function moverRemotos(dt) {
     const recorrido = Math.hypot(g.position.x - antes, g.position.z - antesZ);
     animarPaso(r.muñeco, r.caminando && recorrido > 0.001 ? 1 : 0, dt);
 
-    r.cartel.position.set(g.position.x, g.position.y + 3.6, g.position.z);
+    r.cartel.position.set(g.position.x, g.position.y + 2.9, g.position.z);
   });
 }
 
@@ -871,14 +960,14 @@ function bucle(ahora) {
   const cosP = Math.cos(pitch);
   posCamara.set(
     jugador.position.x + Math.sin(yaw) * cosP * DISTANCIA,
-    jugador.position.y + 2.4 + Math.sin(pitch) * DISTANCIA,
+    jugador.position.y + 1.9 + Math.sin(pitch) * DISTANCIA,
     jugador.position.z + Math.cos(yaw) * cosP * DISTANCIA
   );
   const pisoCamara = alturaEn(posCamara.x, posCamara.z) + 1.0;
   if (posCamara.y < pisoCamara) posCamara.y = pisoCamara;
 
   camara.position.lerp(posCamara, Math.min(dt * 14, 1));
-  camara.lookAt(jugador.position.x, jugador.position.y + 2.2, jugador.position.z);
+  camara.lookAt(jugador.position.x, jugador.position.y + 1.7, jugador.position.z);
   cielo.position.copy(camara.position);
 
   avisarPosicion(ahora, fuerza > 0.06);
