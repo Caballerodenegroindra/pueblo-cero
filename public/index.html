@@ -99,6 +99,8 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/utils/SkeletonUtils.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <script>
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -817,6 +819,21 @@ function crearMuñeco(colorRopa, colorPelo) {
 
 /** Balanceo al caminar. Vale para el propio y para los remotos. */
 function animarPaso(m, avanza, dt) {
+  // Modelo cargado: manda su propia animación, no hay partes que rotar a mano.
+  if (m.esModelo) {
+    if (m.mezclador) {
+      m.mezclador.update(dt);
+      // Cruce suave entre estar parado y caminar. Sin la mezcla, el cambio se
+      // ve como un salto en cada arranque y cada frenada.
+      const quiereCaminar = avanza > 0.06 ? 1 : 0;
+      if (m.camina) {
+        m.camina.weight += (quiereCaminar - m.camina.weight) * Math.min(dt * 8, 1);
+        if (m.quieto) m.quieto.weight = 1 - m.camina.weight;
+      }
+    }
+    return;
+  }
+
   const p = m.partes;
   if (avanza > 0.06) {
     m.paso += dt * 9 * avanza;
@@ -844,10 +861,173 @@ function animarPaso(m, avanza, dt) {
   p.colaDer.rotation.z = -0.10 - abrir;
 }
 
-const yo = crearMuñeco(0x2f6ea8, PELOS[0]);
-const jugador = yo.grupo;
+/* ── Modelo de personaje ───────────────────────────────────────────────────
+   La geometría que generé antes no daba el resultado que buscabas, y hay un
+   motivo de fondo: un personaje de anime decente es una malla esculpida a
+   mano, no algo que se derive de fórmulas. Así que el juego ahora CARGA un
+   modelo, y sólo si no lo encuentra usa la figura generada como reemplazo.
+
+   Dónde conseguir uno, sin problemas de derechos:
+
+     · VRoid Studio (gratis, Windows/Mac). Creás tu propio personaje anime en
+       un rato y lo exportás como .vrm. Es tuyo, así que no hay nada que
+       reclamar. Es lo que recomiendo.
+     · Booth.pm y VRoid Hub: miles de modelos .vrm, muchos gratuitos. Revisá
+       la licencia de cada uno.
+     · Sketchfab, filtrando por "Downloadable" y licencia CC0.
+     · Mixamo (gratis, de Adobe): animaciones de caminar y estar parado, que
+       se le pegan a cualquier modelo humanoide.
+
+   Poné el archivo en  public/modelos/personaje.glb  (también acepta .vrm, que
+   por dentro es un .glb).
+
+   Si el modelo trae animaciones, se usan las que se llamen algo con "walk" o
+   "idle". Si no trae ninguna, se ve igual pero se desliza sin mover las
+   piernas: ahí Mixamo resuelve.
+
+   IMPORTANTE sobre derechos: usar un personaje existente —Miku o cualquier
+   otro— en algo que se publica es problema del que lo publica, no del modelo.
+   Un personaje propio hecho en VRoid evita eso por completo. */
+
+const RUTA_MODELO = 'modelos/personaje.glb';
+let modeloBase = null;         // escena del glb, para clonar
+let animacionesBase = null;
+let usarModelo = false;
+
+function cargarModelo() {
+  return new Promise(function (resolver) {
+    if (typeof THREE.GLTFLoader === 'undefined') { resolver(false); return; }
+
+    new THREE.GLTFLoader().load(
+      RUTA_MODELO,
+      function (glb) {
+        modeloBase = glb.scene;
+        animacionesBase = glb.animations || [];
+
+        // Escalar a la altura del mundo. Los modelos vienen en metros o en
+        // centímetros según de dónde salgan, así que se mide y se ajusta en
+        // vez de confiar en un número fijo.
+        const caja = new THREE.Box3().setFromObject(modeloBase);
+        const alto = caja.max.y - caja.min.y;
+        if (alto > 0.01) {
+          const k = ALTO_PERSONAJE / alto;
+          modeloBase.scale.setScalar(k);
+        }
+
+        /* Los modelos VRM 0.x miran hacia -Z, y el juego mueve a los
+           personajes hacia +Z. Sin corregirlo, el personaje camina de espaldas
+           todo el tiempo: se ve la nuca cuando debería verse la cara.
+
+           Se envuelve en un grupo y se gira el contenido, en vez de girar el
+           modelo directo: así el resto del código sigue trabajando con un
+           objeto que mira a +Z y no hay que acordarse de esto en ningún otro
+           lado. */
+        const esVRM = !!(glb.parser && glb.parser.json && glb.parser.json.extensions
+          && glb.parser.json.extensions.VRM);
+        if (esVRM) {
+          const envoltura = new THREE.Group();
+          envoltura.add(modeloBase);
+          modeloBase.rotation.y = Math.PI;
+          modeloBase = envoltura;
+        }
+
+        modeloBase.traverse(function (o) {
+          if (o.isMesh) {
+            o.castShadow = true;
+            // Sin descarte por cuadro: al animar un modelo con esqueleto, la
+            // caja que Three calcula al cargarlo deja de coincidir con la
+            // pose real, y el personaje desaparece al mirarlo de costado.
+            o.frustumCulled = false;
+          }
+        });
+
+        usarModelo = true;
+        resolver(true);
+      },
+      undefined,
+      function () { resolver(false); }   // sin archivo: se sigue con la figura generada
+    );
+  });
+}
+
+const ALTO_PERSONAJE = 2.5;
+
+/** Un personaje a partir del modelo cargado. */
+function muñecoDeModelo() {
+  // SkeletonUtils.clone conserva el esqueleto; el clone común lo rompe y el
+  // personaje aparece deformado o inmóvil.
+  const clon = (THREE.SkeletonUtils && THREE.SkeletonUtils.clone)
+    ? THREE.SkeletonUtils.clone(modeloBase)
+    : modeloBase.clone(true);
+
+  // Apoyar los pies en el suelo: muchos modelos tienen el origen en la cadera.
+  const caja = new THREE.Box3().setFromObject(clon);
+  clon.position.y = -caja.min.y;
+
+  const g = new THREE.Group();
+  g.add(clon);
+
+  const m = { grupo: g, esModelo: true, paso: 0, alturaCabeza: ALTO_PERSONAJE };
+
+  if (animacionesBase && animacionesBase.length) {
+    m.mezclador = new THREE.AnimationMixer(clon);
+    const buscar = function (texto) {
+      for (let i = 0; i < animacionesBase.length; i++) {
+        if (animacionesBase[i].name.toLowerCase().indexOf(texto) !== -1) return animacionesBase[i];
+      }
+      return null;
+    };
+    const quieto = buscar('idle') || buscar('stand') || animacionesBase[0];
+    const camina = buscar('walk') || buscar('run') || null;
+
+    m.quieto = quieto ? m.mezclador.clipAction(quieto) : null;
+    m.camina = camina ? m.mezclador.clipAction(camina) : null;
+    if (m.quieto) { m.quieto.play(); m.quieto.weight = 1; }
+    if (m.camina) { m.camina.play(); m.camina.weight = 0; }
+  }
+
+  return m;
+}
+
+/** Crea el personaje: modelo si hay, figura generada si no. */
+function crearPersonaje(colorRopa, colorPelo) {
+  return usarModelo ? muñecoDeModelo() : crearMuñeco(colorRopa, colorPelo);
+}
+
+/* Arranca con la figura generada para que el juego sea jugable al instante, y
+   se cambia sola en cuanto el modelo termina de cargar. Esperar al archivo
+   antes de mostrar nada dejaría la pantalla congelada en conexiones lentas, y
+   si el archivo no existe, no habría personaje en absoluto. */
+let yo = crearMuñeco(0x2f6ea8, PELOS[0]);
+let jugador = yo.grupo;
 jugador.position.set(0, 0, 16);
 escena.add(jugador);
+
+cargarModelo().then(function (llegó) {
+  if (!llegó) {
+    console.log('Sin modelo en ' + RUTA_MODELO + ': se usa la figura generada.');
+    return;
+  }
+  // Cambiar el propio personaje conservando dónde estaba y hacia dónde miraba.
+  const donde = jugador.position.clone();
+  const haciaDonde = jugador.rotation.y;
+  escena.remove(jugador);
+
+  yo = muñecoDeModelo();
+  jugador = yo.grupo;
+  jugador.position.copy(donde);
+  jugador.rotation.y = haciaDonde;
+  escena.add(jugador);
+
+  // Los que ya estaban se rehacen con el modelo en el próximo aviso del
+  // servidor: se los quita y el siguiente 'estado' los vuelve a crear.
+  remotos.forEach(function (r, id) {
+    escena.remove(r.muñeco.grupo); escena.remove(r.cartel);
+    remotos.delete(id);
+  });
+
+  console.log('Modelo cargado.');
+});
 
 /* ── Cámara libre ──────────────────────────────────────────────────────── */
 let yaw = Math.PI, pitch = 0.22;
@@ -991,7 +1171,7 @@ socket.on('estado', function (lista) {
     if (!r) {
       // El color del pelo sale del identificador: siempre el mismo para
       // la misma persona, sin que el servidor tenga que mandarlo.
-      const m = crearMuñeco(f[2], PELOS[(f[0].charCodeAt(0) + f[0].charCodeAt(1)) % PELOS.length]);
+      const m = crearPersonaje(f[2], PELOS[(f[0].charCodeAt(0) + f[0].charCodeAt(1)) % PELOS.length]);
       const cartel = crearCartel(f[1]);
       escena.add(m.grupo); escena.add(cartel);
       // Aparece directamente en su sitio, sin deslizarse desde el origen del
