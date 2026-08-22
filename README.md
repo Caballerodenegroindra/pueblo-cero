@@ -30,8 +30,25 @@ Para comprobar que está vivo sin abrir el juego: `TU-DOMINIO/salud`
 ## Vegetación
 
 Los árboles son modelos de verdad, del **Ultimate Stylized Nature Pack** de
-Quaternius (licencia CC0). Están en `public/modelos/naturaleza/` como archivos
-FBX, que Three.js carga directamente sin necesidad de convertirlos.
+Quaternius (licencia CC0), en `public/modelos/naturaleza/`.
+
+Vienen convertidos a **GLB**. Los originales eran FBX, que además del lector
+necesitan una librería para descomprimir, y esa combinación fallaba en silencio:
+la descompresión reventaba dentro de la carga, no llamaba ni a «listo» ni a
+«error», y el aviso quedaba colgado en «Cargando vegetación» para siempre.
+
+La conversión la hace `fbx_a_glb.py`, en la raíz del proyecto:
+
+```bash
+python3 fbx_a_glb.py modelo.fbx modelo.glb
+```
+
+Lee el FBX binario, descomprime, arma los triángulos, centra cada modelo y le
+apoya la base en el suelo, y escribe un GLB. No necesita Blender ni nada
+instalado: sólo Python.
+
+Además los archivos pesan la mitad y abren más rápido, porque el GLB guarda los
+datos listos para la tarjeta gráfica.
 
 Hay cinco especies y cinco variantes de cada una, en tamaños muy distintos. La
 siembra —dónde va cada planta— la decide el código antes de que lleguen los
@@ -40,6 +57,20 @@ modelos, así el bosque es siempre el mismo aunque la descarga tarde.
 Para sumar otra especie del paquete original: se copia el `.fbx` a esa carpeta
 y se agrega una línea en `ARCHIVOS_NATURALEZA`, indicando el prefijo de sus
 modelos y qué altura debe tener en metros.
+
+### Si no aparecen árboles
+
+Abajo a la izquierda de la pantalla aparece el motivo, en naranja. Los tres
+casos posibles:
+
+| Aviso | Qué pasó |
+|---|---|
+| `No se encontró modelos/naturaleza/...` | El `.fbx` no está en el servidor. Suele ser que la carpeta no se subió al repositorio por su tamaño. |
+| `No cargó el lector de modelos` | El navegador no pudo bajar GLTFLoader desde unpkg.com. |
+| `Sin modelos utilizables en ...` | El archivo cargó pero sus objetos tienen otros nombres. Hay que ajustar el `prefijo` de esa especie. |
+
+Antes estos fallos sólo iban a la consola del navegador, que en un teléfono
+nadie mira: el mundo salía sin árboles y no había forma de saber por qué.
 
 ## Ajustes
 

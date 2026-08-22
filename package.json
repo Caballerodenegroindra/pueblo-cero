@@ -13,7 +13,8 @@
     "test:siembra": "node test-siembra.js",
     "test:poses": "node test-poses.js",
     "test:tocar": "node test-tocar.js",
-    "test": "node test-servidor.js && node test-fisica.js && node test-siembra.js && node test-poses.js && node test-tocar.js"
+    "test": "node test-servidor.js && node test-fisica.js && node test-siembra.js && node test-plantar.js && node test-poses.js && node test-tocar.js",
+    "test:plantar": "node test-plantar.js"
   },
   "dependencies": {
     "express": "^4.21.2",
