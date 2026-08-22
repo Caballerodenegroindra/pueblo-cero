@@ -159,9 +159,7 @@ def convertir(entrada, salida):
     if not objetos:
         raise ValueError('el archivo no tiene Objects')
 
-    geometrias = {}
-    modelos = {}
-    materiales = {}
+    geometrias, modelos, materiales, texturas, videos = {}, {}, {}, {}, {}
 
     for n in objetos.hijos:
         if not n.props:
@@ -173,13 +171,42 @@ def convertir(entrada, salida):
             modelos[ident] = n
         elif n.nombre == 'Material':
             materiales[ident] = n
+        elif n.nombre == 'Texture':
+            texturas[ident] = n
+        elif n.nombre == 'Video':
+            videos[ident] = n
 
-    # Quién cuelga de quién.
-    padres = {}
+    # Conexiones en los dos sentidos: hace falta saber tanto los padres de algo
+    # como sus hijos, según qué se esté buscando.
+    padres, hijos = {}, {}
     for c in (conexiones.todos('C') if conexiones else []):
-        if len(c.props) >= 3 and texto(c.props[0]) == 'OO':
+        if len(c.props) >= 3 and texto(c.props[0]) in ('OO', 'OP'):
             hijo, padre = c.props[1], c.props[2]
             padres.setdefault(hijo, []).append(padre)
+            hijos.setdefault(padre, []).append(hijo)
+
+    # Las imágenes vienen incrustadas dentro del propio FBX, en nodos Video.
+    # Ignorarlas era la razón de que todo saliera blanco: los materiales del
+    # archivo son grises, el color de verdad está en la textura.
+    imagenes = {}          # id del Video -> bytes del PNG
+    for ident, v in videos.items():
+        c = v.hijo('Content')
+        if c and c.props and isinstance(c.props[0], bytes) and len(c.props[0]) > 100:
+            imagenes[ident] = c.props[0]
+
+    def textura_de(identMat):
+        """El PNG de color de un material, siguiendo Material -> Texture -> Video."""
+        for identTex in hijos.get(identMat, []):
+            if identTex not in texturas:
+                continue
+            nombre = nombre_de(texturas[identTex]).lower()
+            # El mapa de normales no es el color: usarlo pintaría todo violeta.
+            if 'normal' in nombre or 'bump' in nombre:
+                continue
+            for identVid in hijos.get(identTex, []):
+                if identVid in imagenes:
+                    return imagenes[identVid]
+        return None
 
     piezas = []
 
@@ -195,17 +222,34 @@ def convertir(entrada, salida):
         normales, idxNormales, modoNormales = capa(geo, 'LayerElementNormal', 'Normals', 'NormalsIndex')
         uvs, idxUV, modoUV = capa(geo, 'LayerElementUV', 'UV', 'UVIndex')
 
-        # Modelo dueño de esta geometría: de ahí sale el nombre.
+        # A qué material pertenece cada polígono. Los árboles traen dos:
+        # corteza y hojas. Sin separarlos, el árbol entero sale de un color.
+        lm = geo.hijo('LayerElementMaterial')
+        porPoligono = None
+        if lm:
+            mats = lm.hijo('Materials')
+            mapeo = lm.hijo('MappingInformationType')
+            if mats and mapeo and texto(mapeo.props[0]) == 'ByPolygon':
+                porPoligono = mats.props[0]
+
         nombre = 'Malla'
         transformacion = None
+        identModelo = None
         for p in padres.get(identGeo, []):
             if p in modelos:
                 nombre = nombre_de(modelos[p])
                 transformacion = modelos[p]
+                identModelo = p
                 break
 
-        pos, nor, uv = [], [], []
+        # Los materiales del modelo, EN ORDEN: el índice por polígono apunta a
+        # esta lista, así que el orden no es un detalle.
+        matsDelModelo = [m for m in hijos.get(identModelo, []) if m in materiales]
+
+        # Un grupo de triángulos por material.
+        grupos = {}
         cara = []
+        poligono = 0
 
         for i, bruto in enumerate(indices):
             fin = bruto < 0
@@ -214,55 +258,66 @@ def convertir(entrada, salida):
             if not fin:
                 continue
 
-            # Abanico de triángulos: un polígono de N lados da N-2 triángulos.
+            iMat = 0
+            if porPoligono and poligono < len(porPoligono):
+                iMat = porPoligono[poligono]
+            g = grupos.setdefault(iMat, {'pos': [], 'nor': [], 'uv': []})
+
             for k in range(1, len(cara) - 1):
-                for (vi2, pvi) in (cara[0], cara[k], cara[k+1]):
-                    pos.extend(vertices[vi2*3:vi2*3+3])
+                for (vi2, pvi) in (cara[0], cara[k], cara[k + 1]):
+                    g['pos'].extend(vertices[vi2 * 3:vi2 * 3 + 3])
 
                     if normales:
-                        modo = modoNormales[0]
-                        if modo == 'ByPolygonVertex':
+                        if modoNormales[0] == 'ByPolygonVertex':
                             j = idxNormales[pvi] if idxNormales else pvi
                         else:
                             j = idxNormales[vi2] if idxNormales else vi2
-                        nor.extend(normales[j*3:j*3+3])
+                        g['nor'].extend(normales[j * 3:j * 3 + 3])
 
                     if uvs:
                         j = idxUV[pvi] if idxUV else pvi
-                        uv.extend(uvs[j*2:j*2+2])
-            cara = []
+                        g['uv'].extend(uvs[j * 2:j * 2 + 2])
 
-        if not pos:
+            cara = []
+            poligono += 1
+
+        if not grupos:
             continue
 
-        # Aplicar la rotación y la escala del modelo, pero NO su posición: los
-        # cinco árboles vienen separados en la escena original y hay que
-        # traerlos a cada uno a su propio origen para poder plantarlos.
-        if transformacion is not None:
-            rot = propiedad(transformacion, 'Lcl Rotation') or [0, 0, 0]
-            esc = propiedad(transformacion, 'Lcl Scaling') or [1, 1, 1]
-            pos = aplicar_transformacion(pos, rot, esc)
-            if nor:
-                nor = aplicar_transformacion(nor, rot, [1, 1, 1])
+        rot = propiedad(transformacion, 'Lcl Rotation') if transformacion is not None else None
+        esc = propiedad(transformacion, 'Lcl Scaling') if transformacion is not None else None
 
-        pos = apoyar_en_el_suelo(pos)
+        # El desplazamiento se calcula con TODOS los grupos juntos: si cada uno
+        # se centrara por su cuenta, las hojas se separarían del tronco.
+        todos = []
+        for g in grupos.values():
+            p = g['pos']
+            if rot or esc:
+                p = aplicar_transformacion(p, rot or [0, 0, 0], esc or [1, 1, 1])
+                g['pos'] = p
+                if g['nor']:
+                    g['nor'] = aplicar_transformacion(g['nor'], rot or [0, 0, 0], [1, 1, 1])
+            todos.extend(p)
 
-        color = (0.55, 0.55, 0.55)
-        for p in padres.get(identGeo, []):
-            pass
-        for identMat, mat in materiales.items():
-            if transformacion is not None and identMat in [c for c in padres.get(identMat, [])]:
-                pass
-        # Color del primer material conectado al modelo.
-        if transformacion is not None:
-            for identMat, mat in materiales.items():
-                if transformacion.props[0] in padres.get(identMat, []):
-                    d = propiedad(mat, 'DiffuseColor') or propiedad(mat, 'Diffuse')
-                    if d and len(d) >= 3:
-                        color = (float(d[0]), float(d[1]), float(d[2]))
-                    break
+        xs = todos[0::3]; ys = todos[1::3]; zs = todos[2::3]
+        cx = (min(xs) + max(xs)) / 2
+        cz = (min(zs) + max(zs)) / 2
+        my = min(ys)
 
-        piezas.append({'nombre': nombre, 'pos': pos, 'nor': nor, 'uv': uv, 'color': color})
+        partes = []
+        for iMat in sorted(grupos):
+            g = grupos[iMat]
+            p = []
+            for i in range(0, len(g['pos']), 3):
+                p.extend((g['pos'][i] - cx, g['pos'][i + 1] - my, g['pos'][i + 2] - cz))
+
+            png = None
+            if iMat < len(matsDelModelo):
+                png = textura_de(matsDelModelo[iMat])
+
+            partes.append({'pos': p, 'nor': g['nor'], 'uv': g['uv'], 'png': png})
+
+        piezas.append({'nombre': nombre, 'partes': partes})
 
     if not piezas:
         raise ValueError('no se extrajo ninguna malla')
@@ -309,53 +364,97 @@ def apoyar_en_el_suelo(pos):
 def escribir_glb(piezas, salida):
     binario = bytearray()
     vistas, accesores, mallas, nodos, materiales = [], [], [], [], []
+    imagenes, muestras, texturas_glb = [], [], []
+    yaGuardadas = {}          # bytes del PNG -> índice de textura, para no repetir
 
-    def agregar(datos, objetivo):
+    def agregar(datos, objetivo=None):
         while len(binario) % 4:
             binario.append(0)
         off = len(binario)
         binario.extend(datos)
-        vistas.append({'buffer': 0, 'byteOffset': off, 'byteLength': len(datos), 'target': objetivo})
+        v = {'buffer': 0, 'byteOffset': off, 'byteLength': len(datos)}
+        if objetivo:
+            v['target'] = objetivo
+        vistas.append(v)
         return len(vistas) - 1
 
+    def guardar_textura(png):
+        """Incrusta el PNG una sola vez aunque lo usen varios modelos.
+
+        Los cinco árboles comparten la misma corteza: guardarla cinco veces
+        multiplicaría el peso del archivo sin ganar nada."""
+        clave = hash(png)
+        if clave in yaGuardadas:
+            return yaGuardadas[clave]
+        bv = agregar(png)
+        imagenes.append({'bufferView': bv, 'mimeType': 'image/png'})
+        if not muestras:
+            # Repetición y filtrado suave: las texturas de estos modelos son
+            # atlas y sin repetición se ven bandas en los bordes.
+            muestras.append({'magFilter': 9729, 'minFilter': 9987,
+                             'wrapS': 10497, 'wrapT': 10497})
+        texturas_glb.append({'sampler': 0, 'source': len(imagenes) - 1})
+        yaGuardadas[clave] = len(texturas_glb) - 1
+        return yaGuardadas[clave]
+
     for pieza in piezas:
-        pos = pieza['pos']
-        cuenta = len(pos) // 3
+        primitivas = []
 
-        bvPos = agregar(struct.pack('<%df' % len(pos), *pos), 34962)
-        accesores.append({
-            'bufferView': bvPos, 'componentType': 5126, 'count': cuenta, 'type': 'VEC3',
-            'min': [min(pos[0::3]), min(pos[1::3]), min(pos[2::3])],
-            'max': [max(pos[0::3]), max(pos[1::3]), max(pos[2::3])]
-        })
-        atributos = {'POSITION': len(accesores) - 1}
+        for parte in pieza['partes']:
+            pos = parte['pos']
+            if not pos:
+                continue
+            cuenta = len(pos) // 3
 
-        if pieza['nor'] and len(pieza['nor']) == len(pos):
-            bvNor = agregar(struct.pack('<%df' % len(pieza['nor']), *pieza['nor']), 34962)
-            accesores.append({'bufferView': bvNor, 'componentType': 5126, 'count': cuenta, 'type': 'VEC3'})
-            atributos['NORMAL'] = len(accesores) - 1
+            bvPos = agregar(struct.pack('<%df' % len(pos), *pos), 34962)
+            accesores.append({
+                'bufferView': bvPos, 'componentType': 5126, 'count': cuenta, 'type': 'VEC3',
+                'min': [min(pos[0::3]), min(pos[1::3]), min(pos[2::3])],
+                'max': [max(pos[0::3]), max(pos[1::3]), max(pos[2::3])]
+            })
+            atributos = {'POSITION': len(accesores) - 1}
 
-        if pieza['uv'] and len(pieza['uv']) == cuenta * 2:
-            # glTF invierte la coordenada vertical respecto de FBX.
-            uv = []
-            for i in range(0, len(pieza['uv']), 2):
-                uv.extend((pieza['uv'][i], 1.0 - pieza['uv'][i+1]))
-            bvUV = agregar(struct.pack('<%df' % len(uv), *uv), 34962)
-            accesores.append({'bufferView': bvUV, 'componentType': 5126, 'count': cuenta, 'type': 'VEC2'})
-            atributos['TEXCOORD_0'] = len(accesores) - 1
+            if parte['nor'] and len(parte['nor']) == len(pos):
+                bvNor = agregar(struct.pack('<%df' % len(parte['nor']), *parte['nor']), 34962)
+                accesores.append({'bufferView': bvNor, 'componentType': 5126,
+                                  'count': cuenta, 'type': 'VEC3'})
+                atributos['NORMAL'] = len(accesores) - 1
 
-        c = pieza['color']
-        materiales.append({
-            'name': pieza['nombre'] + '_mat',
-            'pbrMetallicRoughness': {
-                'baseColorFactor': [c[0], c[1], c[2], 1.0],
-                'metallicFactor': 0.0, 'roughnessFactor': 0.9
-            },
-            'doubleSided': True
-        })
+            if parte['uv'] and len(parte['uv']) == cuenta * 2:
+                # glTF invierte la coordenada vertical respecto de FBX. Sin esto
+                # la textura sale espejada y el color cae donde no va.
+                uv = []
+                for i in range(0, len(parte['uv']), 2):
+                    uv.extend((parte['uv'][i], 1.0 - parte['uv'][i + 1]))
+                bvUV = agregar(struct.pack('<%df' % len(uv), *uv), 34962)
+                accesores.append({'bufferView': bvUV, 'componentType': 5126,
+                                  'count': cuenta, 'type': 'VEC2'})
+                atributos['TEXCOORD_0'] = len(accesores) - 1
 
-        mallas.append({'name': pieza['nombre'],
-                       'primitives': [{'attributes': atributos, 'material': len(materiales) - 1}]})
+            pbr = {'metallicFactor': 0.0, 'roughnessFactor': 0.95}
+            if parte['png'] and 'TEXCOORD_0' in atributos:
+                pbr['baseColorTexture'] = {'index': guardar_textura(parte['png'])}
+            else:
+                # Sin textura, un verde apagado: mejor que el blanco de fábrica.
+                pbr['baseColorFactor'] = [0.45, 0.52, 0.35, 1.0]
+
+            materiales.append({
+                'name': pieza['nombre'] + '_' + str(len(materiales)),
+                'pbrMetallicRoughness': pbr,
+                # Las hojas son planos sueltos: sin esto desaparecen de perfil.
+                'doubleSided': True,
+                # Recorte por transparencia, no mezcla: las hojas tienen fondo
+                # transparente y con mezcla se ven halos grises alrededor.
+                'alphaMode': 'MASK',
+                'alphaCutoff': 0.5
+            })
+
+            primitivas.append({'attributes': atributos, 'material': len(materiales) - 1})
+
+        if not primitivas:
+            continue
+
+        mallas.append({'name': pieza['nombre'], 'primitives': primitivas})
         nodos.append({'name': pieza['nombre'], 'mesh': len(mallas) - 1})
 
     js = {
@@ -369,6 +468,10 @@ def escribir_glb(piezas, salida):
         'bufferViews': vistas,
         'buffers': [{'byteLength': len(binario)}]
     }
+    if imagenes:
+        js['images'] = imagenes
+        js['samplers'] = muestras
+        js['textures'] = texturas_glb
 
     texto_js = json.dumps(js, separators=(',', ':')).encode('utf8')
     while len(texto_js) % 4:
@@ -393,4 +496,7 @@ if __name__ == '__main__':
         os.path.getsize(sys.argv[1]) / 1048576,
         os.path.getsize(sys.argv[2]) / 1048576))
     for p in piezas[:8]:
-        print('    ', p['nombre'], '·', len(p['pos']) // 9, 'triángulos')
+        tri = sum(len(x['pos']) // 9 for x in p['partes'])
+        conTex = sum(1 for x in p['partes'] if x['png'])
+        print('    %-16s %6d triángulos · %d partes · %d con textura'
+              % (p['nombre'], tri, len(p['partes']), conTex))

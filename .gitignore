@@ -1,3 +1,7 @@
 node_modules/
 .env
 *.log
+
+# Restos de Python al usar los conversores
+__pycache__/
+*.pyc

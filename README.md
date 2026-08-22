@@ -47,6 +47,18 @@ Lee el FBX binario, descomprime, arma los triángulos, centra cada modelo y le
 apoya la base en el suelo, y escribe un GLB. No necesita Blender ni nada
 instalado: sólo Python.
 
+También **extrae las texturas incrustadas** en el FBX y **separa la geometría
+por material**. Las dos cosas hacen falta: los materiales que declara el FBX son
+grises, y el color de verdad está en las imágenes de dentro del archivo. Sin
+extraerlas, los árboles salen blancos; sin separar por material, tronco y hojas
+comparten una sola textura y el árbol sale de un color.
+
+Las texturas se guardan una sola vez aunque las compartan varios modelos: los
+cinco árboles usan la misma corteza, y repetirla cinco veces multiplicaría el
+peso sin ganar nada. Después se reducen a 512 píxeles con `achicar_modelo.py`,
+que dejó la carpeta en la mitad —de 14 a 7,4 MB— sin diferencia visible en un
+teléfono.
+
 Además los archivos pesan la mitad y abren más rápido, porque el GLB guarda los
 datos listos para la tarjeta gráfica.
 
@@ -65,20 +77,48 @@ casos posibles:
 
 | Aviso | Qué pasó |
 |---|---|
-| `No se encontró modelos/naturaleza/...` | El `.fbx` no está en el servidor. Suele ser que la carpeta no se subió al repositorio por su tamaño. |
+| `el servidor respondió 404` | El archivo no está en el servidor. |
+| `el archivo llegó vacío` | Llegó, pero sin contenido. |
+| `no es un GLB (empieza con "...")` | El servidor devolvió otra cosa —una página de error, por ejemplo— con código de éxito. |
+| `el lector lo rechazó` | El archivo llegó entero pero está dañado. |
+| `Sin modelos utilizables en ...` | Cargó bien, pero sus objetos tienen otros nombres. Hay que ajustar el `prefijo` de esa especie. |
 | `No cargó el lector de modelos` | El navegador no pudo bajar GLTFLoader desde unpkg.com. |
-| `Sin modelos utilizables en ...` | El archivo cargó pero sus objetos tienen otros nombres. Hay que ajustar el `prefijo` de esa especie. |
+
+Cada mensaje apunta a una causa distinta. Antes se avisaba «No se encontró»
+ante cualquier fallo, y eso mandaba a buscar el problema donde no estaba: el
+archivo podía estar perfectamente en el servidor y fallar al interpretarlo.
 
 Antes estos fallos sólo iban a la consola del navegador, que en un teléfono
 nadie mira: el mundo salía sin árboles y no había forma de saber por qué.
 
 ## Ajustes
 
-El engranaje de arriba a la derecha abre un panel con dos controles:
+El engranaje de arriba a la derecha abre un panel con tres controles:
 
 - **Distancia de cámara** — de 2,5 a 12. Lejos se entiende mejor el entorno,
   cerca se ve mejor el propio personaje.
 - **Sensibilidad al mirar** — para pantallas y pulgares distintos.
+- **Calidad** — baja, media o alta.
+
+Arriba a la derecha hay un contador de cuadros por segundo, para que la
+decisión no sea a ciegas. Si baja de 22, el juego lo avisa y sugiere bajar la
+calidad.
+
+### Qué hace cada nivel de calidad
+
+Lo que traba un juego así no es «el navegador»: WebGL usa la tarjeta gráfica
+igual que un juego nativo. Lo que cuesta es la escena, y son tres cosas
+concretas, en este orden:
+
+| | Baja | Media | Alta |
+|---|---|---|---|
+| Sombras | no | sí | sí |
+| Resolución | 1x | 1,5x | 2x |
+| Distancia de visión | 80 | 150 | 220 |
+
+**Las sombras son lo más caro**: obligan a dibujar el mundo entero una segunda
+vez. Apagarlas suele duplicar los cuadros por segundo en un teléfono modesto.
+Pasar de media a baja alivia la carga a menos de la mitad.
 
 Se guardan en el teléfono, así que no hay que reconfigurarlos cada vez.
 
