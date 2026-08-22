@@ -82,7 +82,7 @@ io.on('connection', (socket) => {
     jugadores.set(socket.id, {
       nombre: limpiarNombre(datos && datos.nombre),
       color,
-      x: 0, y: 0, z: 16, rumbo: Math.PI,
+      x: 0, y: 0, z: 16, rumbo: Math.PI, accion: 0,
       visto: Date.now()
     });
     socket.emit('bienvenida', { id: socket.id, color });
@@ -100,6 +100,10 @@ io.on('connection', (socket) => {
     j.z = numero(d.z, 120);
     j.rumbo = numero(d.rumbo, 10);
     j.caminando = !!d.caminando;
+    /* Qué está haciendo el cuerpo, en un solo número: 0 normal, 1 en el aire,
+       2 agachado, 3 nadando. Un número en vez de tres booleanos porque viaja
+       15 veces por segundo por cada jugador, y son estados excluyentes. */
+    j.accion = Math.max(0, Math.min(3, Number(d.accion) || 0));
     j.visto = Date.now();
   });
 
@@ -119,7 +123,7 @@ setInterval(() => {
 
   const estado = [];
   for (const [id, j] of jugadores) {
-    estado.push([id, j.nombre, j.color, +j.x.toFixed(2), +j.y.toFixed(2), +j.z.toFixed(2), +j.rumbo.toFixed(2), j.caminando ? 1 : 0]);
+    estado.push([id, j.nombre, j.color, +j.x.toFixed(2), +j.y.toFixed(2), +j.z.toFixed(2), +j.rumbo.toFixed(2), j.caminando ? 1 : 0, j.accion || 0]);
   }
   io.emit('estado', estado);
 }, 1000 / HZ);
