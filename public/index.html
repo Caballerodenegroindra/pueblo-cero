@@ -189,13 +189,6 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-<!-- Descompresión para FBX. Se cargan las DOS: Three.js r128 usa Zlib
-     (inflate.min.js) y las versiones posteriores usan fflate. Poniendo ambas,
-     la que no corresponda simplemente no existe y no molesta; faltando la
-     correcta, FBXLoader falla al descomprimir y ni siquiera avisa. -->
-<script src="https://unpkg.com/three@0.128.0/examples/js/libs/inflate.min.js"></script>
-<script src="https://unpkg.com/three@0.131.0/examples/js/libs/fflate.min.js"></script>
-<script src="https://unpkg.com/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/utils/SkeletonUtils.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <script>
@@ -535,11 +528,11 @@ function prohibido(x, z) {
 })();
 
 const ARCHIVOS_NATURALEZA = {
-  arboles:  { url: 'modelos/naturaleza/arboles.fbx',  prefijo: 'NormalTree_', alto: 7.5 },
-  pinos:    { url: 'modelos/naturaleza/pinos.fbx',    prefijo: 'PineTree_',   alto: 9.5 },
-  abedules: { url: 'modelos/naturaleza/abedules.fbx', prefijo: 'BirchTree_',  alto: 8.5 },
-  arbustos: { url: 'modelos/naturaleza/arbustos.fbx', prefijo: null,          alto: 1.2 },
-  rocas:    { url: 'modelos/naturaleza/rocas.fbx',    prefijo: 'Rock',        alto: 1.4 }
+  arboles:  { url: 'modelos/naturaleza/arboles.glb',  prefijo: 'NormalTree_', alto: 7.5 },
+  pinos:    { url: 'modelos/naturaleza/pinos.glb',    prefijo: 'PineTree_',   alto: 9.5 },
+  abedules: { url: 'modelos/naturaleza/abedules.glb', prefijo: 'BirchTree_',  alto: 8.5 },
+  arbustos: { url: 'modelos/naturaleza/arbustos.glb', prefijo: null,          alto: 1.2 },
+  rocas:    { url: 'modelos/naturaleza/rocas.glb',    prefijo: 'Rock',        alto: 1.4 }
 };
 
 const aux2 = new THREE.Object3D();
@@ -565,7 +558,7 @@ function avisar(texto) {
 }
 
 /**
- * Saca de un archivo FBX sus variantes utilizables.
+ * Saca de un archivo de modelos sus variantes utilizables.
  *
  * Se recorren los hijos de primer nivel en vez de buscar mallas por nombre.
  * El motivo: un modelo puede venir como una malla suelta o como un grupo con
@@ -665,6 +658,17 @@ function plantarEspecie(nombreEspecie, raiz) {
   if (!piezas) avisar('No se plantó nada de ' + nombreEspecie);
 }
 
+/* Los modelos son GLB, convertidos desde los FBX originales con
+   `fbx_a_glb.py`, que está en la raíz del proyecto.
+
+   Antes se cargaban como FBX, que además del lector necesita una librería para
+   descomprimir. Esa combinación fallaba en silencio: la descompresión reventaba
+   DENTRO de la carga, así que no llamaba ni a "listo" ni a "error", y el aviso
+   quedaba colgado en "Cargando vegetación" para siempre.
+
+   Convertirlos elimina el problema entero: GLTFLoader ya está cargado y probado
+   —es el mismo que trae el personaje— y no necesita nada más. De paso los
+   archivos pesan la mitad y abren más rápido. */
 function cargarNaturaleza() {
   let pendientes = Object.keys(ARCHIVOS_NATURALEZA).length;
   const d = document.getElementById('diagnostico');
@@ -677,25 +681,19 @@ function cargarNaturaleza() {
     if (pendientes <= 0 && d.textContent.indexOf('Cargando') === 0) d.textContent = '';
   }
 
-  if (typeof THREE.FBXLoader === 'undefined') {
+  if (typeof THREE.GLTFLoader === 'undefined') {
     d.textContent = '';
-    avisar('No cargó el lector de FBX.\nRevisá la conexión: viene de unpkg.com');
-    return;
-  }
-  // Descompresor presente? Si falta, el archivo carga y revienta al abrirlo.
-  if (typeof Zlib === 'undefined' && typeof fflate === 'undefined') {
-    d.textContent = '';
-    avisar('Falta la librería de descompresión (inflate/fflate).');
+    avisar('No cargó el lector de modelos.\nRevisá la conexión: viene de unpkg.com');
     return;
   }
 
-  const cargador = new THREE.FBXLoader();
+  const cargador = new THREE.GLTFLoader();
   Object.keys(ARCHIVOS_NATURALEZA).forEach(function (especie) {
     try {
     cargador.load(
       ARCHIVOS_NATURALEZA[especie].url,
-      function (raiz) {
-        try { plantarEspecie(especie, raiz); }
+      function (glb) {
+        try { plantarEspecie(especie, glb.scene); }
         catch (e) { avisar('Error plantando ' + especie + ': ' + e.message); }
         terminó();
       },
@@ -704,9 +702,9 @@ function cargarNaturaleza() {
       function () { avisar('No se encontró ' + ARCHIVOS_NATURALEZA[especie].url); terminó(); }
     );
     } catch (e) {
-      // FBXLoader puede lanzar al descomprimir, antes de llamar a ninguna de
-      // sus dos respuestas. Sin este try, la carga quedaría colgada en
-      // silencio: era exactamente lo que pasaba.
+      // Red de seguridad: si el lector lanzara antes de llamar a ninguna de
+      // sus dos respuestas, la carga quedaría colgada en silencio. Era
+      // exactamente lo que pasaba con el lector anterior.
       avisar('Falló al abrir ' + especie + ': ' + e.message);
       terminó();
     }
