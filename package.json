@@ -9,7 +9,11 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test:fisica": "node test-fisica.js"
+    "test:fisica": "node test-fisica.js",
+    "test:siembra": "node test-siembra.js",
+    "test:poses": "node test-poses.js",
+    "test:tocar": "node test-tocar.js",
+    "test": "node test-servidor.js && node test-fisica.js && node test-siembra.js && node test-poses.js && node test-tocar.js"
   },
   "dependencies": {
     "express": "^4.21.2",

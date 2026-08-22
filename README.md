@@ -27,6 +27,30 @@ celular, sin instalar nada.
 
 Para comprobar que está vivo sin abrir el juego: `TU-DOMINIO/salud`
 
+## Vegetación
+
+Los árboles son modelos de verdad, del **Ultimate Stylized Nature Pack** de
+Quaternius (licencia CC0). Están en `public/modelos/naturaleza/` como archivos
+FBX, que Three.js carga directamente sin necesidad de convertirlos.
+
+Hay cinco especies y cinco variantes de cada una, en tamaños muy distintos. La
+siembra —dónde va cada planta— la decide el código antes de que lleguen los
+modelos, así el bosque es siempre el mismo aunque la descarga tarde.
+
+Para sumar otra especie del paquete original: se copia el `.fbx` a esa carpeta
+y se agrega una línea en `ARCHIVOS_NATURALEZA`, indicando el prefijo de sus
+modelos y qué altura debe tener en metros.
+
+## Ajustes
+
+El engranaje de arriba a la derecha abre un panel con dos controles:
+
+- **Distancia de cámara** — de 2,5 a 12. Lejos se entiende mejor el entorno,
+  cerca se ve mejor el propio personaje.
+- **Sensibilidad al mirar** — para pantallas y pulgares distintos.
+
+Se guardan en el teléfono, así que no hay que reconfigurarlos cada vez.
+
 ## Terreno, agua y acciones
 
 El personaje **se inclina con la pendiente**: se mide la altura del suelo
@@ -37,10 +61,28 @@ En el agua hay dos etapas. Con poca profundidad **camina más lento**, con el
 agua por las piernas. Pasado poco más de un metro **empieza a nadar**: el
 cuerpo flota, se inclina hacia adelante y los brazos van al frente.
 
-**Saltar** y **agacharse** están en los botones de abajo a la derecha, o con
-espacio y shift en la computadora. Agacharse se mantiene mientras el botón
-esté apretado, y las poses se suman al ciclo de caminata: se puede caminar
-agachado.
+**Saltar**, **agacharse** y **tocar** están en los botones de abajo a la
+derecha; en computadora, espacio, shift y la tecla E.
+
+Saltar es en dos tiempos: el cuerpo flexiona para tomar impulso y recién
+despega. Agacharse se mantiene mientras el botón esté apretado.
+
+**Tocar** levanta el brazo hacia donde estás mirando y lo mantiene ahí mientras
+sostengas el botón: mirando al techo el brazo sube, mirando al piso baja. Si lo
+que querés tocar está fuera de alcance no llega, pero la intención se ve.
+
+Las poses se suman al ciclo de caminata, así que se puede caminar agachado.
+
+### Calibración automática de los huesos
+
+Los modelos VRM no coinciden en hacia qué lado giran sus huesos: depende de
+cómo los orientó quien hizo el modelo. Adivinarlo salió mal —los brazos
+quedaban apuntando al cielo y las rodillas doblaban al revés—, así que ahora el
+juego lo **mide** al cargar: prueba cada opción, mira dónde termina la mano o
+el pie, y se queda con la que corresponde.
+
+Es más código que poner un número, pero funciona con cualquier modelo VRM en
+vez de con uno solo.
 
 Los demás jugadores ven todo esto: saltos, agachadas y nado viajan por la red.
 
@@ -59,6 +101,26 @@ node test-fisica.js
 
 Comprueba el salto, las dos etapas del agua y la inclinación del terreno con
 las mismas fórmulas del juego.
+
+```bash
+node test-siembra.js
+```
+
+Comprueba que ninguna planta caiga dentro del agua ni encima del pueblo, y que
+haya variedad de especies, variantes y tamaños.
+
+```bash
+node test-poses.js
+```
+
+Comprueba el impulso antes del salto, que el gesto de tocar siempre termine
+—aunque se machaque el botón— y que el agachado sea simétrico.
+
+```bash
+npm test
+```
+
+Corre las cinco pruebas seguidas.
 
 ## Qué hace y qué no
 
