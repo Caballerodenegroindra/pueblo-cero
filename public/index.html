@@ -688,26 +688,56 @@ function cargarNaturaleza() {
   }
 
   const cargador = new THREE.GLTFLoader();
+
+  /* Antes se avisaba "No se encontró" ante CUALQUIER fallo, y eso mandaba a
+     buscar el problema donde no estaba: el archivo podía estar perfectamente
+     en el servidor y fallar al interpretarlo.
+
+     Ahora se comprueba primero con una petición propia —que sí distingue un
+     404 de un archivo corrupto— y recién después se carga. El aviso dice qué
+     pasó de verdad. */
   Object.keys(ARCHIVOS_NATURALEZA).forEach(function (especie) {
-    try {
-    cargador.load(
-      ARCHIVOS_NATURALEZA[especie].url,
-      function (glb) {
+    const url = ARCHIVOS_NATURALEZA[especie].url;
+
+    fetch(url).then(function (r) {
+      if (!r.ok) {
+        avisar(especie + ': el servidor respondió ' + r.status);
+        terminó();
+        return null;
+      }
+      return r.arrayBuffer();
+    }).then(function (buf) {
+      if (!buf) return;
+
+      if (buf.byteLength < 100) {
+        avisar(especie + ': el archivo llegó vacío (' + buf.byteLength + ' bytes)');
+        terminó();
+        return;
+      }
+
+      // ¿Es realmente un GLB? Los primeros cuatro bytes deben decir "glTF".
+      // Si el servidor devolvió una página de error con código 200, acá se ve.
+      const firma = new Uint8Array(buf, 0, 4);
+      const texto = String.fromCharCode(firma[0], firma[1], firma[2], firma[3]);
+      if (texto !== 'glTF') {
+        avisar(especie + ': no es un GLB (empieza con "' + texto + '")');
+        terminó();
+        return;
+      }
+
+      // Interpretar lo ya descargado, en vez de volver a pedirlo.
+      cargador.parse(buf, '', function (glb) {
         try { plantarEspecie(especie, glb.scene); }
         catch (e) { avisar('Error plantando ' + especie + ': ' + e.message); }
         terminó();
-      },
-      undefined,
-      // Que falte una especie no puede dejar el mundo sin las demás.
-      function () { avisar('No se encontró ' + ARCHIVOS_NATURALEZA[especie].url); terminó(); }
-    );
-    } catch (e) {
-      // Red de seguridad: si el lector lanzara antes de llamar a ninguna de
-      // sus dos respuestas, la carga quedaría colgada en silencio. Era
-      // exactamente lo que pasaba con el lector anterior.
-      avisar('Falló al abrir ' + especie + ': ' + e.message);
+      }, function (e) {
+        avisar(especie + ': el lector lo rechazó — ' + (e && e.message ? e.message : 'sin detalle'));
+        terminó();
+      });
+    }).catch(function (e) {
+      avisar(especie + ': ' + (e && e.message ? e.message : 'falló la descarga'));
       terminó();
-    }
+    });
   });
 }
 cargarNaturaleza();
