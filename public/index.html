@@ -34,6 +34,21 @@
   #aviso b { color: var(--centro); font-weight: 600 }
 
   #base, #puno { position: fixed; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .15s ease }
+
+  /* Botones de acción, abajo a la derecha. Van sobre la zona de mirar, así que
+     el manejo táctil los excluye a propósito: sin eso, tocar "saltar" también
+     giraría la cámara. */
+  .boton {
+    position: fixed; right: 0; width: 74px; height: 74px; border-radius: 50%;
+    border: 2px solid rgba(242,236,224,.4); background: rgba(15,13,10,.45);
+    color: var(--papel); font: inherit; font-size: 11px; letter-spacing: .08em;
+    text-transform: uppercase; display: none; align-items: center;
+    justify-content: center; user-select: none;
+  }
+  body.jugando .boton { display: flex }
+  .boton:active, .boton.on { background: rgba(242,236,224,.85); color: #10131a }
+  #saltar  { bottom: calc(112px + env(safe-area-inset-bottom, 0)); right: 22px }
+  #agachar { bottom: calc(26px + env(safe-area-inset-bottom, 0)); right: 106px }
   #base { width: 112px; height: 112px; border: 2px solid rgba(242,236,224,.28) }
   #puno { width: 48px; height: 48px; background: rgba(242,236,224,.82) }
   #base.on, #puno.on { opacity: 1 }
@@ -83,6 +98,8 @@
 <div id="estado"><span id="lugar">Pueblo Cero</span><span id="plata">$0</span></div>
 <div id="conexion">conectando…</div>
 <div id="aviso"></div>
+<button id="saltar" class="boton">Saltar</button>
+<button id="agachar" class="boton">Agachar</button>
 <div id="base"></div>
 <div id="puno"></div>
 
@@ -817,22 +834,170 @@ function crearMuñeco(colorRopa, colorPelo) {
   };
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   ANIMACIÓN POR HUESOS
+
+   El modelo no trae animaciones grabadas, así que se le hace caminar rotando
+   sus huesos a mano. No hace falta Mixamo ni ningún archivo extra: el
+   esqueleto ya está ahí, sólo hay que moverlo.
+
+   El ciclo se apoya en una sola onda, `Math.sin(paso)`. Todo lo demás son
+   variaciones de esa onda: la pierna izquierda va adelantada, la derecha
+   atrasada media vuelta, los brazos al revés que las piernas, y la cadera
+   sube dos veces por ciclo porque en cada paso el cuerpo se eleva.
+
+   Detalles que parecen de más y son los que separan "caminar" de "hacer la
+   plancha con las piernas":
+
+     · Las rodillas sólo se doblan hacia atrás. Una rodilla que se dobla para
+       adelante se ve rota, y con una onda simple pasa la mitad del tiempo.
+     · El torso se balancea un poco al lado contrario que la cadera.
+     · La cabeza se mantiene más quieta que el cuerpo, como hace la real.
+     · Parado no se queda congelado: respira.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+function animarEsqueleto(m, avanza, dt) {
+  const h = m.huesos, r = m.reposo;
+  if (!h || !r) return;
+
+  // Cuánto se está caminando, suavizado. Sin esto, arrancar y frenar sería un
+  // salto: el personaje pasaría de estatua a paso completo en un cuadro.
+  m.mezcla = m.mezcla === undefined ? 0 : m.mezcla;
+  m.mezcla += ((avanza > 0.06 ? 1 : 0) - m.mezcla) * Math.min(dt * 7, 1);
+  const k = m.mezcla;
+
+  m.paso += dt * 7.5 * Math.max(avanza, 0.0001);
+  m.tiempo = (m.tiempo || 0) + dt;
+
+  const onda = Math.sin(m.paso);
+  const contraonda = Math.sin(m.paso + Math.PI);
+
+  function girar(hueso, ejeX, ejeY, ejeZ) {
+    const b = h[hueso];
+    if (!b) return;
+    const base = r[hueso];
+    b.rotation.x = base.x + (ejeX || 0);
+    b.rotation.y = base.y + (ejeY || 0);
+    b.rotation.z = base.z + (ejeZ || 0);
+  }
+
+  /* ── Piernas ──────────────────────────────────────────────────────────── */
+  girar('leftUpperLeg', onda * 0.62 * k);
+  girar('rightUpperLeg', contraonda * 0.62 * k);
+
+  // La rodilla sólo dobla hacia atrás: se toma la mitad negativa de la onda.
+  // Con la onda entera, la pierna se doblaría al revés medio ciclo.
+  const rodillaIzq = Math.max(0, -Math.sin(m.paso - 0.6)) * 1.15;
+  const rodillaDer = Math.max(0, -Math.sin(m.paso - 0.6 + Math.PI)) * 1.15;
+  girar('leftLowerLeg', rodillaIzq * k);
+  girar('rightLowerLeg', rodillaDer * k);
+
+  // El pie acompaña a la rodilla para que no quede apuntando al piso.
+  girar('leftFoot', (-rodillaIzq * 0.45 + 0.1) * k);
+  girar('rightFoot', (-rodillaDer * 0.45 + 0.1) * k);
+
+  /* ── Brazos ───────────────────────────────────────────────────────────── */
+  // Al revés que las piernas: es como camina una persona.
+  girar('leftUpperArm', contraonda * 0.42 * k, 0, 0);
+  girar('rightUpperArm', onda * 0.42 * k, 0, 0);
+
+  // El codo siempre algo doblado, un poco más al ir hacia adelante.
+  girar('leftLowerArm', (-0.18 - Math.max(0, contraonda) * 0.3) * k, 0, 0);
+  girar('rightLowerArm', (-0.18 - Math.max(0, onda) * 0.3) * k, 0, 0);
+
+  /* ── Tronco ───────────────────────────────────────────────────────────── */
+  // La cadera sube dos veces por ciclo —una por paso— y se inclina de lado.
+  if (h.hips) {
+    const base = r.hips;
+    h.hips.rotation.x = base.x + 0.04 * k;
+    h.hips.rotation.y = base.y + onda * 0.10 * k;
+    h.hips.rotation.z = base.z + onda * 0.05 * k;
+    if (m.alturaCadera === undefined) m.alturaCadera = h.hips.position.y;
+    // `abs(sin(paso))` y no `abs(sin(paso*2))`: el valor absoluto ya duplica
+    // la frecuencia, así que multiplicar por dos daba cuatro rebotes por
+    // ciclo en vez de dos. Un ciclo son dos pasos, y el cuerpo sube una vez
+    // por paso; con cuatro se veía como un trote nervioso.
+    h.hips.position.y = m.alturaCadera + Math.abs(Math.sin(m.paso)) * 0.018 * k;
+  }
+
+  // El torso gira al lado contrario que la cadera: es lo que hace que el
+  // cuerpo se vea articulado y no como una tabla.
+  girar('spine', 0.02 * k, -onda * 0.07 * k, 0);
+  girar('chest', 0, -onda * 0.05 * k, 0);
+  girar('neck', 0, 0, 0);
+  girar('head', 0, 0, 0);
+
+  /* ── Poses ────────────────────────────────────────────────────────────────
+     Se aplican DESPUÉS del ciclo de caminata y suman sobre él. Así, agacharse
+     mientras se camina no congela las piernas: se sigue caminando, agachado. */
+
+  // Cuánto de cada pose está activa, suavizado. Los cambios bruscos de pose
+  // son lo que hace que un personaje se vea de plástico.
+  m.pAire = m.pAire === undefined ? 0 : m.pAire;
+  m.pAgacha = m.pAgacha === undefined ? 0 : m.pAgacha;
+  m.pNado = m.pNado === undefined ? 0 : m.pNado;
+  m.pAire   += ((m.enAire   ? 1 : 0) - m.pAire)   * Math.min(dt * 10, 1);
+  m.pAgacha += ((m.agachado ? 1 : 0) - m.pAgacha) * Math.min(dt * 9, 1);
+  m.pNado   += ((m.nadando  ? 1 : 0) - m.pNado)   * Math.min(dt * 5, 1);
+
+  function sumar(hueso, ejeX, ejeY, ejeZ) {
+    const b = h[hueso];
+    if (!b) return;
+    b.rotation.x += ejeX || 0;
+    b.rotation.y += ejeY || 0;
+    b.rotation.z += ejeZ || 0;
+  }
+
+  if (m.pAire > 0.01) {
+    const a = m.pAire;
+    // En el aire: rodillas recogidas y brazos algo abiertos, como cualquiera
+    // que salta. Piernas rectas se verían como un maniquí cayendo.
+    sumar('leftUpperLeg', -0.5 * a); sumar('rightUpperLeg', -0.25 * a);
+    sumar('leftLowerLeg', 0.9 * a);  sumar('rightLowerLeg', 0.45 * a);
+    sumar('leftUpperArm', -0.5 * a, 0, -0.35 * a);
+    sumar('rightUpperArm', -0.5 * a, 0, 0.35 * a);
+    sumar('spine', -0.1 * a);
+  }
+
+  if (m.pAgacha > 0.01) {
+    const a = m.pAgacha;
+    // Agachado: rodillas y cadera dobladas, tronco adelante para no caerse
+    // hacia atrás. Y toda la figura baja, que es lo que se ve desde afuera.
+    sumar('leftUpperLeg', 0.95 * a);  sumar('rightUpperLeg', 0.95 * a);
+    sumar('leftLowerLeg', -1.6 * a);  sumar('rightLowerLeg', -1.6 * a);
+    sumar('leftFoot', 0.6 * a);       sumar('rightFoot', 0.6 * a);
+    sumar('spine', 0.34 * a);
+    sumar('chest', 0.12 * a);
+    sumar('neck', -0.3 * a);
+    sumar('leftUpperArm', 0.3 * a);   sumar('rightUpperArm', 0.3 * a);
+    if (h.hips) h.hips.position.y -= 0.28 * a;
+  }
+
+  if (m.pNado > 0.01) {
+    const a = m.pNado;
+    // Nadando: el cuerpo se inclina hacia adelante y los brazos rueden por
+    // delante. Las piernas patalean con el mismo ciclo, más suave.
+    sumar('spine', 0.5 * a);
+    sumar('leftUpperArm', -1.1 * a, 0, 0.25 * a);
+    sumar('rightUpperArm', -1.1 * a, 0, -0.25 * a);
+    sumar('leftLowerArm', -0.4 * a); sumar('rightLowerArm', -0.4 * a);
+    sumar('leftUpperLeg', onda * 0.25 * a);
+    sumar('rightUpperLeg', contraonda * 0.25 * a);
+  }
+
+  /* ── Cabeza y respiración ─────────────────────────────────────────────── */
+  const respira = Math.sin(m.tiempo * 1.5) * 0.02;
+  // Compensa el giro del torso: la cabeza tiende a quedarse mirando adelante
+  // en vez de irse con los hombros.
+  // `sumar` y no `girar`: las poses de arriba ya tocaron el cuello, y volver
+  // a asignar borraría lo que hicieron.
+  sumar('neck', respira * (1 - k), onda * 0.06 * k, 0);
+  sumar('head', respira * 0.5, onda * 0.03 * k, -onda * 0.02 * k);
+}
+
 /** Balanceo al caminar. Vale para el propio y para los remotos. */
 function animarPaso(m, avanza, dt) {
-  // Modelo cargado: manda su propia animación, no hay partes que rotar a mano.
-  if (m.esModelo) {
-    if (m.mezclador) {
-      m.mezclador.update(dt);
-      // Cruce suave entre estar parado y caminar. Sin la mezcla, el cambio se
-      // ve como un salto en cada arranque y cada frenada.
-      const quiereCaminar = avanza > 0.06 ? 1 : 0;
-      if (m.camina) {
-        m.camina.weight += (quiereCaminar - m.camina.weight) * Math.min(dt * 8, 1);
-        if (m.quieto) m.quieto.weight = 1 - m.camina.weight;
-      }
-    }
-    return;
-  }
+  if (m.esModelo) { animarEsqueleto(m, avanza, dt); return; }
 
   const p = m.partes;
   if (avanza > 0.06) {
@@ -893,6 +1058,7 @@ const RUTA_MODELO = 'modelos/personaje.glb';
 let modeloBase = null;         // escena del glb, para clonar
 let animacionesBase = null;
 let usarModelo = false;
+let nombresHuesos = null;   // hueso estándar -> nombre del nodo en el modelo
 
 function cargarModelo() {
   return new Promise(function (resolver) {
@@ -941,6 +1107,26 @@ function cargarModelo() {
           }
         });
 
+        /* Los VRM traen un mapa de huesos con nombres estándar (hips,
+           leftUpperArm, etc.) apuntando a los nodos reales del esqueleto, que
+           acá se llaman J_Bip_C_Hips y cosas así. Guardando esa
+           correspondencia se puede animar el modelo moviendo sus huesos, sin
+           necesidad de animaciones grabadas.
+
+           Se guardan los NOMBRES y no los objetos: cada jugador tiene su
+           propia copia del esqueleto, así que cada uno busca los suyos. */
+        try {
+          const ext = glb.parser.json.extensions.VRM;
+          const nodos = glb.parser.json.nodes;
+          nombresHuesos = {};
+          const lista = ext.humanoid.humanBones;
+          for (let i = 0; i < lista.length; i++) {
+            nombresHuesos[lista[i].bone] = nodos[lista[i].node].name;
+          }
+        } catch (_) {
+          nombresHuesos = null;
+        }
+
         usarModelo = true;
         resolver(true);
       },
@@ -968,6 +1154,38 @@ function muñecoDeModelo() {
   g.add(clon);
 
   const m = { grupo: g, esModelo: true, paso: 0, alturaCabeza: ALTO_PERSONAJE };
+
+  /* Buscar los huesos de ESTA copia. Cada personaje tiene su propio esqueleto:
+     si todos compartieran los mismos huesos, mover a uno movería a todos. */
+  if (nombresHuesos) {
+    const porNombre = {};
+    clon.traverse(function (o) { if (o.name) porNombre[o.name] = o; });
+
+    const h = {};
+    for (const clave in nombresHuesos) {
+      const obj = porNombre[nombresHuesos[clave]];
+      if (obj) h[clave] = obj;
+    }
+
+    /* Los VRM vienen en cruz: los brazos apuntan horizontalmente hacia los
+       costados. Antes de animar nada hay que bajarlos, o el personaje camina
+       como un espantapájaros. Esto se hace una sola vez y pasa a ser su
+       postura de reposo. */
+    if (h.leftUpperArm)  h.leftUpperArm.rotation.z  = -1.28;
+    if (h.rightUpperArm) h.rightUpperArm.rotation.z =  1.28;
+    if (h.leftLowerArm)  h.leftLowerArm.rotation.z  = -0.12;
+    if (h.rightLowerArm) h.rightLowerArm.rotation.z =  0.12;
+
+    // Guardar la postura de reposo: la animación suma sobre esto, nunca la
+    // reemplaza. Si no, cada cuadro borraría la corrección de los brazos.
+    const reposo = {};
+    for (const clave in h) {
+      reposo[clave] = { x: h[clave].rotation.x, y: h[clave].rotation.y, z: h[clave].rotation.z };
+    }
+
+    m.huesos = h;
+    m.reposo = reposo;
+  }
 
   if (animacionesBase && animacionesBase.length) {
     m.mezclador = new THREE.AnimationMixer(clon);
@@ -1043,9 +1261,17 @@ const RADIO = 50, SENSIBILIDAD = 0.0055;
 
 function esZonaDeMover(x) { return x < innerWidth * 0.5; }
 
+/** ¿El dedo empezó sobre un botón? Entonces no es ni caminar ni mirar. */
+function enBoton(t) {
+  return !!(t.target && t.target.closest && t.target.closest('.boton'));
+}
+
 addEventListener('touchstart', function (e) {
   for (let i = 0; i < e.changedTouches.length; i++) {
     const t = e.changedTouches[i];
+    // Los botones viven sobre la zona de mirar. Sin esta salida, tocar
+    // "saltar" giraría la cámara de un tirón al mismo tiempo.
+    if (enBoton(t)) continue;
     if (esZonaDeMover(t.clientX) && dedoMover === null) {
       dedoMover = t.identifier;
       origenX = t.clientX; origenY = t.clientY;
@@ -1178,13 +1404,14 @@ socket.on('estado', function (lista) {
       // mapa, que sería un viaje absurdo de cien metros al conectarse.
       m.grupo.position.set(f[3], f[4], f[5]);
       m.grupo.rotation.y = f[6];
-      r = { muñeco: m, cartel: cartel, destino: new THREE.Vector3(f[3], f[4], f[5]), rumboDestino: f[6], caminando: 0 };
+      r = { muñeco: m, cartel: cartel, destino: new THREE.Vector3(f[3], f[4], f[5]), rumboDestino: f[6], caminando: 0, accion: 0 };
       remotos.set(id, r);
     }
 
     r.destino.set(f[3], f[4], f[5]);
     r.rumboDestino = f[6];
     r.caminando = f[7];
+    r.accion = f[8] || 0;
   }
 
   // Alguien que ya no figura en el aviso se fue sin avisar.
@@ -1204,7 +1431,8 @@ function avisarPosicion(ahora, caminando) {
   ultimoEnvio = ahora;
   socket.emit('mover', {
     x: jugador.position.x, y: jugador.position.y, z: jugador.position.z,
-    rumbo: rumbo, caminando: caminando
+    rumbo: rumbo, caminando: caminando,
+    accion: nadando ? 3 : (enAire ? 1 : (agachado ? 2 : 0))
   });
 }
 
@@ -1225,11 +1453,91 @@ function moverRemotos(dt) {
     // en vez de confiar sólo en lo que dijo el otro cliente: así un muñeco
     // detenido no queda pedaleando en el lugar.
     const recorrido = Math.hypot(g.position.x - antes, g.position.z - antesZ);
+    // Los remotos también saltan, se agachan y nadan: sin esto, alguien
+    // agachado se vería parado de frente y el juego se sentiría desincronizado.
+    r.muñeco.enAire = r.accion === 1;
+    r.muñeco.agachado = r.accion === 2;
+    r.muñeco.nadando = r.accion === 3;
     animarPaso(r.muñeco, r.caminando && recorrido > 0.001 ? 1 : 0, dt);
 
     r.cartel.position.set(g.position.x, g.position.y + 2.9, g.position.z);
   });
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   RELACIÓN CON EL TERRENO
+
+   Antes el personaje sólo copiaba la ALTURA del suelo: bajaba una ladera
+   perfectamente vertical, como un ascensor. Ahora también copia su
+   INCLINACIÓN, que es lo que hace que se lea como que camina por la pendiente
+   y no que flota sobre ella.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const ARRIBA = new THREE.Vector3(0, 1, 0);
+
+/**
+ * Hacia dónde "mira" el suelo en un punto.
+ *
+ * Se mide la altura un poco adelante, atrás y a los costados, y de esa
+ * diferencia sale la pendiente. Es más barato y más estable que buscar el
+ * triángulo exacto del terreno bajo los pies.
+ */
+function normalTerreno(x, z, paso) {
+  const d = paso || 0.9;
+  const dzdx = alturaEn(x + d, z) - alturaEn(x - d, z);
+  const dzdz = alturaEn(x, z + d) - alturaEn(x, z - d);
+  return new THREE.Vector3(-dzdx, 2 * d, -dzdz).normalize();
+}
+
+/* ── Estado físico del jugador ────────────────────────────────────────────
+   Saltar necesita memoria: cuánta velocidad vertical lleva y si está en el
+   aire. Sin eso, un salto sería una teletransportación hacia arriba. */
+const GRAVEDAD = -24;
+const IMPULSO_SALTO = 8.2;
+const PROFUNDIDAD_NADO = 1.1;    // más hondo que esto, flota en vez de caminar
+
+let velocidadY = 0;
+let enAire = false;
+let agachado = false;
+let enAgua = false;
+let nadando = false;
+const normalSuave = new THREE.Vector3(0, 1, 0);
+
+function saltar() {
+  // Sólo desde el piso: sin esta comprobación se podría saltar en el aire una
+  // y otra vez y subir al cielo.
+  if (enAire || nadando) return;
+  velocidadY = IMPULSO_SALTO * (agachado ? 0.72 : 1);
+  enAire = true;
+}
+
+/* ── Botones de acción ──────────────────────────────────────────────────── */
+const btnSaltar = document.getElementById('saltar');
+const btnAgachar = document.getElementById('agachar');
+
+btnSaltar.addEventListener('touchstart', function (e) { e.preventDefault(); saltar(); }, { passive: false });
+btnSaltar.addEventListener('mousedown', function (e) { e.preventDefault(); saltar(); });
+
+/* Agacharse se mantiene mientras el dedo esté apoyado, como en cualquier
+   juego. Si fuera un interruptor, quedarse agachado sin querer sería lo más
+   fácil del mundo. */
+function agacharse(v) {
+  agachado = v;
+  btnAgachar.classList.toggle('on', v);
+}
+btnAgachar.addEventListener('touchstart', function (e) { e.preventDefault(); agacharse(true); }, { passive: false });
+btnAgachar.addEventListener('touchend', function (e) { e.preventDefault(); agacharse(false); }, { passive: false });
+btnAgachar.addEventListener('touchcancel', function () { agacharse(false); }, { passive: true });
+btnAgachar.addEventListener('mousedown', function (e) { e.preventDefault(); agacharse(true); });
+addEventListener('mouseup', function () { if (agachado) agacharse(false); });
+
+addEventListener('keydown', function (e) {
+  if (e.code === 'Space') { e.preventDefault(); saltar(); }
+  if (e.code === 'ShiftLeft' || e.code === 'KeyC') agacharse(true);
+});
+addEventListener('keyup', function (e) {
+  if (e.code === 'ShiftLeft' || e.code === 'KeyC') agacharse(false);
+});
 
 /* ── Bucle ─────────────────────────────────────────────────────────────── */
 const VELOCIDAD = 7.5, LIMITE = 105;
@@ -1271,28 +1579,74 @@ function bucle(ahora) {
     const largo = Math.hypot(dx, dz) || 1;
     dx /= largo; dz /= largo;
 
-    jugador.position.x += dx * VELOCIDAD * fuerza * dt;
-    jugador.position.z += dz * VELOCIDAD * fuerza * dt;
+    // El agua frena y agacharse también. Nadar frena más que caminar con el
+    // agua por la cintura, que es como se siente de verdad.
+    let ritmo = VELOCIDAD;
+    if (nadando) ritmo *= 0.42;
+    else if (enAgua) ritmo *= 0.62;
+    if (agachado) ritmo *= 0.45;
+
+    jugador.position.x += dx * ritmo * fuerza * dt;
+    jugador.position.z += dz * ritmo * fuerza * dt;
 
     const objetivo = Math.atan2(dx, dz);
     let giro = objetivo - rumbo;
     while (giro > Math.PI) giro -= Math.PI * 2;
     while (giro < -Math.PI) giro += Math.PI * 2;
     rumbo += giro * Math.min(dt * 11, 1);
-    jugador.rotation.y = rumbo;
+    // Ojo: ya no se toca `jugador.rotation.y`. La orientación final la arma
+    // el cuaternión de más abajo, que combina rumbo e inclinación del suelo.
 
+    yo.enAire = enAire; yo.agachado = agachado; yo.nadando = nadando;
     animarPaso(yo, fuerza, dt);
   } else {
+    yo.enAire = enAire; yo.agachado = agachado; yo.nadando = nadando;
     animarPaso(yo, 0, dt);
   }
 
   jugador.position.x = Math.max(-LIMITE, Math.min(LIMITE, jugador.position.x));
   jugador.position.z = Math.max(-LIMITE, Math.min(LIMITE, jugador.position.z));
 
-  // Seguir el relieve. Suavizado: sin esto, cada ondulación se sentiría como
-  // un escalón y el muñeco daría saltitos.
-  const sueloAqui = Math.max(alturaEn(jugador.position.x, jugador.position.z), NIVEL_AGUA - 0.35);
-  jugador.position.y += (sueloAqui - jugador.position.y) * Math.min(dt * 9, 1);
+  /* ── Suelo, agua y salto ─────────────────────────────────────────────── */
+  const fondo = alturaEn(jugador.position.x, jugador.position.z);
+  const hondura = NIVEL_AGUA - fondo;
+
+  enAgua = hondura > 0.05;
+  nadando = hondura > PROFUNDIDAD_NADO;
+
+  // Nadando el cuerpo flota a media agua; caminando, se apoya en el fondo
+  // aunque esté por debajo del nivel del agua. Es lo que hace que el agua se
+  // sienta como agua: al entrar se hunde de a poco hasta que ya no se hace pie.
+  const apoyo = nadando ? (NIVEL_AGUA - PROFUNDIDAD_NADO) : fondo;
+
+  if (enAire) {
+    velocidadY += GRAVEDAD * dt;
+    jugador.position.y += velocidadY * dt;
+    if (jugador.position.y <= apoyo) {
+      jugador.position.y = apoyo;
+      velocidadY = 0;
+      enAire = false;
+    }
+  } else {
+    // Suavizado al pegarse al suelo: sin esto, cada ondulación del terreno se
+    // sentiría como un escalón. En el agua es más lento todavía, para que se
+    // note el empuje.
+    const pegado = nadando ? 4 : 11;
+    jugador.position.y += (apoyo - jugador.position.y) * Math.min(dt * pegado, 1);
+  }
+
+  /* ── Inclinarse con la pendiente ──────────────────────────────────────────
+     Se calcula la normal del suelo y se orienta el cuerpo con ella, sumándole
+     el rumbo. En el aire y nadando no se inclina: en el aire no hay suelo que
+     seguir, y flotando el cuerpo se acomoda al agua, no al fondo. */
+  const objetivoNormal = (enAire || nadando) ? ARRIBA : normalTerreno(jugador.position.x, jugador.position.z);
+  // Suavizar la normal, no la rotación final: si se suavizara el ángulo ya
+  // mezclado con el rumbo, girar sobre el eje daría un bandazo.
+  normalSuave.lerp(objetivoNormal, Math.min(dt * 6, 1)).normalize();
+
+  const giroRumbo = new THREE.Quaternion().setFromAxisAngle(ARRIBA, rumbo);
+  const giroPendiente = new THREE.Quaternion().setFromUnitVectors(ARRIBA, normalSuave);
+  jugador.quaternion.copy(giroPendiente).multiply(giroRumbo);
 
   const cosP = Math.cos(pitch);
   posCamara.set(
