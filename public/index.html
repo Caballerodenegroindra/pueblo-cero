@@ -189,7 +189,12 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
-<script src="https://unpkg.com/three@0.128.0/examples/js/libs/fflate.min.js"></script>
+<!-- Descompresión para FBX. Se cargan las DOS: Three.js r128 usa Zlib
+     (inflate.min.js) y las versiones posteriores usan fflate. Poniendo ambas,
+     la que no corresponda simplemente no existe y no molesta; faltando la
+     correcta, FBXLoader falla al descomprimir y ni siquiera avisa. -->
+<script src="https://unpkg.com/three@0.128.0/examples/js/libs/inflate.min.js"></script>
+<script src="https://unpkg.com/three@0.131.0/examples/js/libs/fflate.min.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/utils/SkeletonUtils.js"></script>
 <script src="/socket.io/socket.io.js"></script>
@@ -539,6 +544,18 @@ const ARCHIVOS_NATURALEZA = {
 
 const aux2 = new THREE.Object3D();
 
+/* Cualquier error que se escape va a la pantalla.
+   Sin esto, una excepción dentro de una carga deja el aviso de "Cargando"
+   colgado para siempre y no hay forma de saber qué pasó desde un teléfono. */
+addEventListener('error', function (e) {
+  const d = document.getElementById('diagnostico');
+  if (!d) return;
+  const msg = e.message || (e.target && e.target.src ? 'No cargó ' + e.target.src : 'error');
+  if (d.textContent.indexOf(msg) !== -1) return;   // sin repetir el mismo
+  if (d.textContent.indexOf('Cargando') === 0) d.textContent = '';
+  d.textContent = (d.textContent ? d.textContent + '\n' : '') + msg;
+}, true);
+
 function avisar(texto) {
   const d = document.getElementById('diagnostico');
   // El texto de "cargando" se pisa con el primer error: mezclarlos confundiría.
@@ -665,8 +682,16 @@ function cargarNaturaleza() {
     avisar('No cargó el lector de FBX.\nRevisá la conexión: viene de unpkg.com');
     return;
   }
+  // Descompresor presente? Si falta, el archivo carga y revienta al abrirlo.
+  if (typeof Zlib === 'undefined' && typeof fflate === 'undefined') {
+    d.textContent = '';
+    avisar('Falta la librería de descompresión (inflate/fflate).');
+    return;
+  }
+
   const cargador = new THREE.FBXLoader();
   Object.keys(ARCHIVOS_NATURALEZA).forEach(function (especie) {
+    try {
     cargador.load(
       ARCHIVOS_NATURALEZA[especie].url,
       function (raiz) {
@@ -678,6 +703,13 @@ function cargarNaturaleza() {
       // Que falte una especie no puede dejar el mundo sin las demás.
       function () { avisar('No se encontró ' + ARCHIVOS_NATURALEZA[especie].url); terminó(); }
     );
+    } catch (e) {
+      // FBXLoader puede lanzar al descomprimir, antes de llamar a ninguna de
+      // sus dos respuestas. Sin este try, la carga quedaría colgada en
+      // silencio: era exactamente lo que pasaba.
+      avisar('Falló al abrir ' + especie + ': ' + e.message);
+      terminó();
+    }
   });
 }
 cargarNaturaleza();
