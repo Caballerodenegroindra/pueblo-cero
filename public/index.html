@@ -49,6 +49,53 @@
   .boton:active, .boton.on { background: rgba(242,236,224,.85); color: #10131a }
   #saltar  { bottom: calc(112px + env(safe-area-inset-bottom, 0)); right: 22px }
   #agachar { bottom: calc(26px + env(safe-area-inset-bottom, 0)); right: 106px }
+  #tocar   { bottom: calc(196px + env(safe-area-inset-bottom, 0)); right: 22px }
+
+  /* Ajustes: engranaje arriba a la derecha y panel desplegable. Chico y fuera
+     del camino, porque se abre una vez y no se vuelve a tocar. */
+  #engranaje {
+    position: fixed; top: calc(8px + env(safe-area-inset-top, 0)); right: 14px;
+    width: 40px; height: 40px; border-radius: 50%; display: none;
+    border: 1px solid rgba(242,236,224,.3); background: rgba(15,13,10,.5);
+    color: var(--papel); font-size: 17px; align-items: center; justify-content: center;
+    z-index: 6;
+  }
+  body.jugando #engranaje { display: flex }
+
+  #ajustes {
+    position: fixed; top: calc(56px + env(safe-area-inset-top, 0)); right: 14px;
+    width: min(300px, 82vw); padding: 18px 20px 20px; z-index: 7;
+    background: rgba(12,14,18,.95); border: 1px solid rgba(242,236,224,.22);
+    border-radius: 8px; display: none;
+  }
+  #ajustes.abierto { display: block }
+  #ajustes h2 {
+    font-size: 11px; letter-spacing: .16em; text-transform: uppercase;
+    opacity: .5; font-weight: 500; margin-bottom: 16px;
+  }
+  .campo { margin-bottom: 18px }
+  .campo:last-child { margin-bottom: 0 }
+  .campo label {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 13px; margin-bottom: 9px; letter-spacing: .02em;
+  }
+  .campo label span { opacity: .55; font-size: 12px }
+  .campo input[type=range] {
+    width: 100%; height: 26px; background: transparent; -webkit-appearance: none;
+  }
+  .campo input[type=range]::-webkit-slider-runnable-track {
+    height: 3px; background: rgba(242,236,224,.28); border-radius: 2px;
+  }
+  .campo input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 22px; height: 22px; margin-top: -10px;
+    border-radius: 50%; background: var(--centro);
+  }
+  .campo input[type=range]::-moz-range-track {
+    height: 3px; background: rgba(242,236,224,.28); border-radius: 2px;
+  }
+  .campo input[type=range]::-moz-range-thumb {
+    width: 22px; height: 22px; border: none; border-radius: 50%; background: var(--centro);
+  }
   #base { width: 112px; height: 112px; border: 2px solid rgba(242,236,224,.28) }
   #puno { width: 48px; height: 48px; background: rgba(242,236,224,.82) }
   #base.on, #puno.on { opacity: 1 }
@@ -100,6 +147,20 @@
 <div id="aviso"></div>
 <button id="saltar" class="boton">Saltar</button>
 <button id="agachar" class="boton">Agachar</button>
+<button id="tocar" class="boton">Tocar</button>
+
+<button id="engranaje">&#9881;</button>
+<div id="ajustes">
+  <h2>Ajustes</h2>
+  <div class="campo">
+    <label>Distancia de cámara <span id="vDistancia">9.5</span></label>
+    <input id="sDistancia" type="range" min="2.5" max="12" step="0.5" value="9.5">
+  </div>
+  <div class="campo">
+    <label>Sensibilidad al mirar <span id="vSensibilidad">1.0</span></label>
+    <input id="sSensibilidad" type="range" min="0.4" max="2.2" step="0.1" value="1">
+  </div>
+</div>
 <div id="base"></div>
 <div id="puno"></div>
 
@@ -117,6 +178,8 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/libs/fflate.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/loaders/FBXLoader.js"></script>
 <script src="https://unpkg.com/three@0.128.0/examples/js/utils/SkeletonUtils.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <script>
@@ -363,189 +426,189 @@ for (let i = 0; i < 8; i++) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   ÁRBOLES
+   VEGETACIÓN
 
-   Dos especies y seis tonos de verde, mezclados. Cada árbol elige un tono
-   base y cada bulto de su copa se desvía un poco de ese tono: así ningún
-   árbol es de un solo color plano, que es lo que delata a la geometría.
+   Antes los árboles se generaban con cajas y esferas. Ahora se cargan modelos
+   de verdad —del paquete Ultimate Stylized Nature, de Quaternius— y lo único
+   que sobrevive del código anterior es DÓNDE va cada uno: la siembra, que
+   evita plantar dentro del agua o encima del pueblo.
+
+   Cada archivo trae cinco variantes (NormalTree_1 a _5, PineTree_1 a _5...) y
+   se usan todas. Un bosque donde todos los árboles son el mismo modelo se nota
+   enseguida, por más bueno que sea el modelo.
+
+   Sobre el rendimiento: 240 plantas como objetos sueltos serían 240 órdenes de
+   dibujo y el teléfono se arrastraría. Se agrupan con `InstancedMesh`, uno por
+   variante, así son unas veinticinco órdenes en total sin importar cuántas
+   plantas haya. Es la misma técnica que usaba la versión de cajas.
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const VERDES = [
-  0x1e3d16,  // muy oscuro, casi pino
-  0x2c5220,  // oscuro
-  0x3d6b26,  // medio
-  0x548c2f,  // claro
-  0x77a33a,  // amarillento
-  0x94b444   // amarillo verdoso
-];
-
-const geoBulto = new THREE.IcosahedronGeometry(1, 0);
-const geoTronco = new THREE.CylinderGeometry(0.42, 0.72, 1, 7);
-const geoPino = new THREE.ConeGeometry(1, 1, 8);
-
-// Se recolecta todo primero y se crea la geometría después: hay que saber
-// cuántas piezas de cada tono hay antes de reservar el espacio.
-const bultosPorTono = [];
-for (let i = 0; i < VERDES.length; i++) bultosPorTono.push([]);
-const troncos = [];
+const SIEMBRA = [];
 
 function prohibido(x, z) {
   const d = Math.hypot(x, z);
   if (d < 34) return true;                        // pueblo y lotes
   for (let i = 0; i < LAGUNAS.length; i++) {
     const l = LAGUNAS[i];
-    if (Math.hypot(x - l.x, z - l.z) < l.r + 3) return true;   // dentro del agua
+    if (Math.hypot(x - l.x, z - l.z) < l.r + 3) return true;
   }
   return false;
 }
 
-function arbolFrondoso(x, z, y, escala) {
-  const alto = entre(5.5, 9) * escala;
-  const grosor = entre(0.5, 0.8) * escala;
-  troncos.push({ x: x, y: y, z: z, alto: alto, grosor: grosor, color: 0x4a3524 });
+/* Repartir las plantas. Se decide todo acá, antes de que lleguen los modelos:
+   así el mundo es siempre el mismo aunque la descarga tarde o falle. */
+(function sembrar() {
+  let puestos = 0, intentos = 0;
+  while (puestos < 130 && intentos < 3000) {
+    intentos++;
+    const a = azar() * Math.PI * 2;
+    const r = 34 + Math.pow(azar(), 0.7) * 78;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (prohibido(x, z)) continue;
 
-  const tono = Math.floor(entre(1, VERDES.length));
-  const radioCopa = entre(2.2, 3.4) * escala;
-  const centroCopa = y + alto * 0.86;
-  const cuantos = 9 + Math.floor(azar() * 5);
+    const y = alturaEn(x, z);
+    if (y < NIVEL_AGUA + 0.4) continue;
 
-  for (let i = 0; i < cuantos; i++) {
-    // Distribución achatada: más ancha que alta, como una copa real.
-    const ang = azar() * Math.PI * 2;
-    const rr = Math.pow(azar(), 0.6) * radioCopa;
-    const bx = x + Math.cos(ang) * rr;
-    const bz = z + Math.sin(ang) * rr;
-    const by = centroCopa + (azar() - 0.35) * radioCopa * 0.85;
-    const r = entre(0.85, 1.5) * escala * (1 - rr / (radioCopa * 2.4));
+    // Alturas mezcladas: la mayoría medianos, algunos muy grandes y varios
+    // chicos. Un bosque donde todos miden lo mismo se ve fabricado.
+    const dado = azar();
+    const escala = dado < 0.18 ? entre(0.6, 0.85)
+                 : dado < 0.82 ? entre(0.9, 1.25)
+                               : entre(1.4, 1.9);
 
-    // Cada bulto se corre un tono respecto del árbol: eso es lo que evita el
-    // verde plano y hace que se lea como hojas y no como una pelota.
-    let t = tono + (azar() < 0.5 ? -1 : 1) * (azar() < 0.45 ? 1 : 0);
-    t = Math.max(0, Math.min(VERDES.length - 1, t));
-    bultosPorTono[t].push({ x: bx, y: by, z: bz, r: Math.max(r, 0.5) });
+    const t = azar();
+    const especie = t < 0.42 ? 'arboles' : (t < 0.72 ? 'pinos' : 'abedules');
+
+    SIEMBRA.push({ x: x, z: z, y: y, escala: escala, especie: especie,
+                   giro: azar() * Math.PI * 2, variante: Math.floor(azar() * 5) });
+    puestos++;
   }
-}
 
-function pino(x, z, y, escala) {
-  const alto = entre(7, 12) * escala;
-  troncos.push({ x: x, y: y, z: z, alto: alto * 0.42, grosor: entre(0.34, 0.5) * escala, color: 0x3d2b1c });
+  // Arbustos y rocas: más chicos, más cerca del suelo y más pegados al pueblo.
+  let extras = 0, i2 = 0;
+  while (extras < 110 && i2 < 3000) {
+    i2++;
+    const a = azar() * Math.PI * 2;
+    const r = 30 + azar() * 85;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (Math.hypot(x, z) < 32) continue;
 
-  const tono = Math.floor(entre(0, 3));   // los pinos van en los verdes oscuros
-  const capas = 4 + Math.floor(azar() * 3);
-  for (let i = 0; i < capas; i++) {
-    const t = i / capas;
-    const r = (1 - t) * entre(2.0, 2.8) * escala + 0.55;
-    const h = alto * 0.30;
-    const cy = y + alto * 0.32 + t * alto * 0.62;
-    const tt = Math.max(0, Math.min(VERDES.length - 1, tono + (azar() < 0.3 ? 1 : 0)));
-    bultosPorTono[tt].push({ x: x, y: cy + h / 2, z: z, r: r, cono: true, alto: h });
-  }
-}
-
-let plantados = 0, intentos = 0;
-while (plantados < 130 && intentos < 3000) {
-  intentos++;
-  const a = azar() * Math.PI * 2;
-  const r = 34 + Math.pow(azar(), 0.7) * 78;
-  const x = Math.cos(a) * r, z = Math.sin(a) * r;
-  if (prohibido(x, z)) continue;
-
-  const y = alturaEn(x, z);
-  if (y < NIVEL_AGUA + 0.4) continue;      // no plantar dentro del agua
-
-  // Alturas mezcladas: la mayoría medianos, algunos muy grandes y varios
-  // chicos. Un bosque donde todos los árboles miden lo mismo se ve fabricado.
-  const dado = azar();
-  const escala = dado < 0.18 ? entre(0.45, 0.7)
-               : dado < 0.82 ? entre(0.8, 1.15)
-                             : entre(1.3, 1.75);
-
-  if (azar() < 0.34) pino(x, z, y, escala);
-  else arbolFrondoso(x, z, y, escala);
-  plantados++;
-}
-
-/* ── Volcar a InstancedMesh ───────────────────────────────────────────────
-   Acá está la diferencia entre que corra a 60 cuadros o a 8: en vez de un
-   objeto por bulto, una sola orden de dibujo por tono. */
-const aux = new THREE.Object3D();
-
-for (let t = 0; t < VERDES.length; t++) {
-  const lista = bultosPorTono[t];
-  if (!lista.length) continue;
-
-  const esferas = lista.filter(function (b) { return !b.cono; });
-  const conos = lista.filter(function (b) { return b.cono; });
-
-  if (esferas.length) {
-    const im = new THREE.InstancedMesh(
-      geoBulto, new THREE.MeshLambertMaterial({ color: VERDES[t], flatShading: true }), esferas.length
-    );
-    im.castShadow = true; im.receiveShadow = true;
-    for (let i = 0; i < esferas.length; i++) {
-      const b = esferas[i];
-      aux.position.set(b.x, b.y, b.z);
-      // Achatado y girado al azar: dos bultos con el mismo tamaño y la misma
-      // orientación se notan como copias enseguida.
-      aux.scale.set(b.r * entre(0.95, 1.25), b.r * entre(0.7, 0.95), b.r * entre(0.95, 1.25));
-      aux.rotation.set(azar() * 3, azar() * 3, azar() * 3);
-      aux.updateMatrix();
-      im.setMatrixAt(i, aux.matrix);
+    // Las lagunas también valen para arbustos y rocas. Antes sólo se
+    // comprobaba la altura, y en la orilla —donde el fondo todavía está por
+    // encima del agua— entraban igual: quedaban arbustos flotando con las
+    // raíces dentro de la laguna.
+    let dentroDeLaguna = false;
+    for (let j = 0; j < LAGUNAS.length; j++) {
+      const l = LAGUNAS[j];
+      if (Math.hypot(x - l.x, z - l.z) < l.r + 1.5) { dentroDeLaguna = true; break; }
     }
+    if (dentroDeLaguna) continue;
+
+    const y = alturaEn(x, z);
+    if (y < NIVEL_AGUA + 0.3) continue;
+
+    SIEMBRA.push({
+      x: x, z: z, y: y,
+      escala: entre(0.7, 1.4),
+      especie: azar() < 0.62 ? 'arbustos' : 'rocas',
+      giro: azar() * Math.PI * 2,
+      variante: Math.floor(azar() * 5)
+    });
+    extras++;
+  }
+})();
+
+const ARCHIVOS_NATURALEZA = {
+  arboles:  { url: 'modelos/naturaleza/arboles.fbx',  prefijo: 'NormalTree_', alto: 7.5 },
+  pinos:    { url: 'modelos/naturaleza/pinos.fbx',    prefijo: 'PineTree_',   alto: 9.5 },
+  abedules: { url: 'modelos/naturaleza/abedules.fbx', prefijo: 'BirchTree_',  alto: 8.5 },
+  arbustos: { url: 'modelos/naturaleza/arbustos.fbx', prefijo: null,          alto: 1.2 },
+  rocas:    { url: 'modelos/naturaleza/rocas.fbx',    prefijo: 'Rock',        alto: 1.4 }
+};
+
+const aux2 = new THREE.Object3D();
+
+/**
+ * Saca de un archivo FBX sus variantes utilizables.
+ *
+ * Los archivos traen los modelos con nombre (NormalTree_1, _2...) mezclados
+ * con geometrías sueltas de trabajo (Cube.031, Cylinder.002) que no hay que
+ * plantar. Filtrar por el nombre es lo que separa una cosa de la otra.
+ */
+function variantesDe(raiz, prefijo) {
+  const encontradas = [];
+  raiz.traverse(function (o) {
+    if (!o.isMesh || !o.geometry) return;
+    const nombre = o.name || '';
+    if (prefijo) { if (nombre.indexOf(prefijo) !== 0) return; }
+    else if (nombre.indexOf('Plane.') === 0 || nombre.indexOf('Cube.') === 0) return;
+    encontradas.push(o);
+  });
+  return encontradas;
+}
+
+function plantarEspecie(nombreEspecie, raiz) {
+  const conf = ARCHIVOS_NATURALEZA[nombreEspecie];
+  const variantes = variantesDe(raiz, conf.prefijo);
+  if (!variantes.length) {
+    console.warn('Sin variantes utilizables en ' + conf.url);
+    return;
+  }
+
+  // Escala común: los modelos vienen en centímetros y el mundo está en metros.
+  // Se mide una variante y se ajusta, en vez de confiar en un número fijo que
+  // dependería de cómo lo exportó cada autor.
+  const caja = new THREE.Box3().setFromObject(variantes[0]);
+  const altoOriginal = Math.max(caja.max.y - caja.min.y, 0.001);
+  const factor = conf.alto / altoOriginal;
+
+  const deEsta = SIEMBRA.filter(function (p) { return p.especie === nombreEspecie; });
+  if (!deEsta.length) return;
+
+  for (let v = 0; v < variantes.length; v++) {
+    const modelo = variantes[v];
+    const mios = deEsta.filter(function (p) { return p.variante % variantes.length === v; });
+    if (!mios.length) continue;
+
+    // Doble cara: las hojas de estos modelos son planos sueltos, y sin esto
+    // desaparecen al mirarlas desde atrás.
+    const mats = Array.isArray(modelo.material) ? modelo.material : [modelo.material];
+    for (let m = 0; m < mats.length; m++) if (mats[m]) mats[m].side = THREE.DoubleSide;
+
+    const im = new THREE.InstancedMesh(modelo.geometry, modelo.material, mios.length);
+    im.castShadow = true;
+    im.receiveShadow = true;
+
+    for (let i = 0; i < mios.length; i++) {
+      const p = mios[i];
+      aux2.position.set(p.x, p.y, p.z);
+      aux2.rotation.set(0, p.giro, 0);
+      aux2.scale.setScalar(factor * p.escala);
+      aux2.updateMatrix();
+      im.setMatrixAt(i, aux2.matrix);
+    }
+    im.instanceMatrix.needsUpdate = true;
     escena.add(im);
   }
+}
 
-  if (conos.length) {
-    const im = new THREE.InstancedMesh(
-      geoPino, new THREE.MeshLambertMaterial({ color: VERDES[t], flatShading: true }), conos.length
-    );
-    im.castShadow = true; im.receiveShadow = true;
-    for (let i = 0; i < conos.length; i++) {
-      const b = conos[i];
-      aux.position.set(b.x, b.y, b.z);
-      aux.scale.set(b.r, b.alto, b.r);
-      aux.rotation.set(0, azar() * 3, 0);
-      aux.updateMatrix();
-      im.setMatrixAt(i, aux.matrix);
-    }
-    escena.add(im);
+function cargarNaturaleza() {
+  if (typeof THREE.FBXLoader === 'undefined') {
+    console.warn('Sin FBXLoader: el mundo queda sin vegetación.');
+    return;
   }
+  const cargador = new THREE.FBXLoader();
+  Object.keys(ARCHIVOS_NATURALEZA).forEach(function (especie) {
+    cargador.load(
+      ARCHIVOS_NATURALEZA[especie].url,
+      function (raiz) { plantarEspecie(especie, raiz); },
+      undefined,
+      // Que falte una especie no puede dejar el mundo sin las demás.
+      function (e) { console.warn('No se pudo cargar ' + especie, e && e.message ? e.message : ''); }
+    );
+  });
 }
-
-const imTronco = new THREE.InstancedMesh(
-  geoTronco, new THREE.MeshLambertMaterial({ color: 0x4a3524, flatShading: true }), troncos.length
-);
-imTronco.castShadow = true; imTronco.receiveShadow = true;
-for (let i = 0; i < troncos.length; i++) {
-  const t = troncos[i];
-  aux.position.set(t.x, t.y + t.alto / 2, t.z);
-  aux.scale.set(t.grosor, t.alto, t.grosor);
-  // Inclinación mínima: ningún árbol crece perfectamente a plomo.
-  aux.rotation.set(entre(-0.05, 0.05), azar() * 3, entre(-0.05, 0.05));
-  aux.updateMatrix();
-  imTronco.setMatrixAt(i, aux.matrix);
-}
-escena.add(imTronco);
-
-/* ── Arbustos y piedras, para llenar el piso ───────────────────────────── */
-const matArbusto = new THREE.MeshLambertMaterial({ color: 0x35561f, flatShading: true });
-const imArbusto = new THREE.InstancedMesh(geoBulto, matArbusto, 150);
-imArbusto.castShadow = true; imArbusto.receiveShadow = true;
-let na = 0;
-while (na < 150) {
-  const a = azar() * Math.PI * 2, r = 30 + azar() * 85;
-  const x = Math.cos(a) * r, z = Math.sin(a) * r;
-  if (Math.hypot(x, z) < 32) continue;
-  const y = alturaEn(x, z);
-  if (y < NIVEL_AGUA + 0.3) continue;
-  aux.position.set(x, y + 0.35, z);
-  aux.scale.set(entre(0.5, 1.1), entre(0.35, 0.6), entre(0.5, 1.1));
-  aux.rotation.set(0, azar() * 3, 0);
-  aux.updateMatrix();
-  imArbusto.setMatrixAt(na, aux.matrix);
-  na++;
-}
-escena.add(imArbusto);
+cargarNaturaleza();
 
 /* ── Personajes ────────────────────────────────────────────────────────────
    La versión anterior se veía robótica y el motivo era el método, no el
@@ -889,12 +952,15 @@ function animarEsqueleto(m, avanza, dt) {
   // Con la onda entera, la pierna se doblaría al revés medio ciclo.
   const rodillaIzq = Math.max(0, -Math.sin(m.paso - 0.6)) * 1.15;
   const rodillaDer = Math.max(0, -Math.sin(m.paso - 0.6 + Math.PI)) * 1.15;
-  girar('leftLowerLeg', rodillaIzq * k);
-  girar('rightLowerLeg', rodillaDer * k);
+  // `signoRodilla` lo midió la calibración al cargar: dice hacia qué lado
+  // dobla la rodilla en ESTE modelo, en vez de darlo por sentado.
+  const sr = m.signoRodilla || 1;
+  girar('leftLowerLeg', rodillaIzq * k * sr);
+  girar('rightLowerLeg', rodillaDer * k * sr);
 
   // El pie acompaña a la rodilla para que no quede apuntando al piso.
-  girar('leftFoot', (-rodillaIzq * 0.45 + 0.1) * k);
-  girar('rightFoot', (-rodillaDer * 0.45 + 0.1) * k);
+  girar('leftFoot', (-rodillaIzq * 0.45 * sr + 0.1) * k);
+  girar('rightFoot', (-rodillaDer * 0.45 * sr + 0.1) * k);
 
   /* ── Brazos ───────────────────────────────────────────────────────────── */
   // Al revés que las piernas: es como camina una persona.
@@ -952,8 +1018,8 @@ function animarEsqueleto(m, avanza, dt) {
     const a = m.pAire;
     // En el aire: rodillas recogidas y brazos algo abiertos, como cualquiera
     // que salta. Piernas rectas se verían como un maniquí cayendo.
-    sumar('leftUpperLeg', -0.5 * a); sumar('rightUpperLeg', -0.25 * a);
-    sumar('leftLowerLeg', 0.9 * a);  sumar('rightLowerLeg', 0.45 * a);
+    sumar('leftUpperLeg', -0.55 * a * sr); sumar('rightUpperLeg', -0.28 * a * sr);
+    sumar('leftLowerLeg', 0.95 * a * sr);  sumar('rightLowerLeg', 0.5 * a * sr);
     sumar('leftUpperArm', -0.5 * a, 0, -0.35 * a);
     sumar('rightUpperArm', -0.5 * a, 0, 0.35 * a);
     sumar('spine', -0.1 * a);
@@ -961,16 +1027,33 @@ function animarEsqueleto(m, avanza, dt) {
 
   if (m.pAgacha > 0.01) {
     const a = m.pAgacha;
-    // Agachado: rodillas y cadera dobladas, tronco adelante para no caerse
-    // hacia atrás. Y toda la figura baja, que es lo que se ve desde afuera.
-    sumar('leftUpperLeg', 0.95 * a);  sumar('rightUpperLeg', 0.95 * a);
-    sumar('leftLowerLeg', -1.6 * a);  sumar('rightLowerLeg', -1.6 * a);
-    sumar('leftFoot', 0.6 * a);       sumar('rightFoot', 0.6 * a);
-    sumar('spine', 0.34 * a);
-    sumar('chest', 0.12 * a);
-    sumar('neck', -0.3 * a);
-    sumar('leftUpperArm', 0.3 * a);   sumar('rightUpperArm', 0.3 * a);
-    if (h.hips) h.hips.position.y -= 0.28 * a;
+    /* Agachado, en cuclillas: las DOS piernas hacen lo mismo. Antes las
+       rodillas doblaban con signo negativo —o sea al revés de como dobla una
+       rodilla— y el cuerpo se iba hacia atrás. Ahora usan el mismo signo que
+       midió la calibración, el mismo que usa el ciclo de caminata.
+
+       El muslo va hacia adelante y la rodilla hacia atrás: eso es ponerse en
+       cuclillas. Si sólo se doblara la rodilla, el personaje se arrodillaría. */
+    sumar('leftUpperLeg', -1.05 * a * sr);
+    sumar('rightUpperLeg', -1.05 * a * sr);
+    sumar('leftLowerLeg', 1.75 * a * sr);
+    sumar('rightLowerLeg', 1.75 * a * sr);
+    sumar('leftFoot', -0.55 * a * sr);
+    sumar('rightFoot', -0.55 * a * sr);
+
+    // El tronco se inclina adelante para compensar el peso: sin esto, un
+    // cuerpo en cuclillas se caería de espaldas.
+    sumar('spine', 0.42 * a);
+    sumar('chest', 0.14 * a);
+    sumar('neck', -0.34 * a);        // la cabeza sigue mirando al frente
+
+    // Los brazos, adelante y hacia adentro, como quien se acuclilla.
+    sumar('leftUpperArm', -0.45 * a, 0, 0.2 * a);
+    sumar('rightUpperArm', -0.45 * a, 0, -0.2 * a);
+    sumar('leftLowerArm', -0.5 * a);
+    sumar('rightLowerArm', -0.5 * a);
+
+    if (h.hips) h.hips.position.y -= 0.34 * a;
   }
 
   if (m.pNado > 0.01) {
@@ -983,6 +1066,36 @@ function animarEsqueleto(m, avanza, dt) {
     sumar('leftLowerArm', -0.4 * a); sumar('rightLowerArm', -0.4 * a);
     sumar('leftUpperLeg', onda * 0.25 * a);
     sumar('rightUpperLeg', contraonda * 0.25 * a);
+  }
+
+  /* ── Tocar ────────────────────────────────────────────────────────────────
+     El brazo se levanta hacia donde mira la cámara y se queda ahí mientras se
+     mantenga el botón. Si lo que se quiere tocar está fuera de alcance, no
+     llega — pero la intención se ve, que es lo que se pidió.
+
+     `signoBrazo` lo midió la calibración al cargar: dice hacia qué lado hay
+     que girar el hombro de ESTE modelo para que el brazo vaya al frente. */
+  const g = m.gesto || 0;
+  if (g > 0.01) {
+    const sb = m.signoBrazo === undefined ? -1 : m.signoBrazo;
+    // `apunta` va de -1,35 (mirando al piso) a +1,35 (mirando al cielo).
+    const apunta = Math.max(-1.4, Math.min(1.4, m.apunta || 0));
+
+    // Brazo al frente, más el ángulo hacia el que se mira. Sumar la mirada al
+    // giro base es lo que hace que el brazo siga la cámara en vez de quedarse
+    // siempre horizontal.
+    // El tope de abajo evita que, mirando al piso del todo, el brazo se pase
+    // de la vertical y quede rotado hacia atrás del cuerpo. Apuntando al suelo
+    // el brazo cuelga hacia abajo y adelante, nunca detrás.
+    const alzada = Math.max(0.12, 1.25 + apunta * 0.95) * g;
+    sumar('rightUpperArm', alzada * sb, 0, -0.22 * g);
+    sumar('rightLowerArm', -0.45 * g * sb);
+
+    // El torso acompaña: un brazo que se estira solo se ve pegado al cuerpo.
+    sumar('spine', 0, -0.15 * g, 0);
+    sumar('chest', 0, -0.11 * g, 0);
+    // El otro brazo se abre un poco, para no quedar tieso.
+    sumar('leftUpperArm', 0.26 * g * sb);
   }
 
   /* ── Cabeza y respiración ─────────────────────────────────────────────── */
@@ -1168,13 +1281,114 @@ function muñecoDeModelo() {
     }
 
     /* Los VRM vienen en cruz: los brazos apuntan horizontalmente hacia los
-       costados. Antes de animar nada hay que bajarlos, o el personaje camina
-       como un espantapájaros. Esto se hace una sola vez y pasa a ser su
-       postura de reposo. */
-    if (h.leftUpperArm)  h.leftUpperArm.rotation.z  = -1.28;
-    if (h.rightUpperArm) h.rightUpperArm.rotation.z =  1.28;
-    if (h.leftLowerArm)  h.leftLowerArm.rotation.z  = -0.12;
-    if (h.rightLowerArm) h.rightLowerArm.rotation.z =  0.12;
+       costados. Hay que bajarlos antes de animar nada, o el personaje camina
+       como un espantapájaros.
+
+       El problema es hacia qué lado girar. Depende de cómo orientó los huesos
+       quien hizo el modelo, y adivinar el signo salió mal: quedaban apuntando
+       al cielo. Así que en vez de suponerlo, se MIDE: se prueba cada opción,
+       se mira dónde termina la mano, y se elige la que la deja más abajo.
+
+       Es más código que poner un número, pero funciona con cualquier modelo
+       en vez de con uno solo. */
+    function bajarBrazo(nombreHombro, nombreMano) {
+      const hombro = h[nombreHombro];
+      const mano = h[nombreMano] || h[nombreHombro];
+      if (!hombro) return;
+
+      const original = { x: hombro.rotation.x, y: hombro.rotation.y, z: hombro.rotation.z };
+      let mejor = null, mejorAltura = Infinity;
+
+      // Los tres ejes, en ambos sentidos. Uno de los seis baja el brazo.
+      const opciones = [
+        ['z', 1.25], ['z', -1.25],
+        ['x', 1.25], ['x', -1.25],
+        ['y', 1.25], ['y', -1.25]
+      ];
+
+      for (let i = 0; i < opciones.length; i++) {
+        hombro.rotation.set(original.x, original.y, original.z);
+        hombro.rotation[opciones[i][0]] += opciones[i][1];
+        clon.updateMatrixWorld(true);
+        const y = mano.getWorldPosition(new THREE.Vector3()).y;
+        if (y < mejorAltura) { mejorAltura = y; mejor = opciones[i]; }
+      }
+
+      hombro.rotation.set(original.x, original.y, original.z);
+      if (mejor) hombro.rotation[mejor[0]] += mejor[1];
+      clon.updateMatrixWorld(true);
+    }
+
+    bajarBrazo('leftUpperArm', 'leftHand');
+    bajarBrazo('rightUpperArm', 'rightHand');
+
+    /* Los codos, apenas doblados. Acá también se mide: se prueban los dos
+       sentidos y gana el que acerca la mano al cuerpo, que es como cuelga un
+       brazo relajado. */
+    function doblarCodo(nombreCodo, nombreMano) {
+      const codo = h[nombreCodo], mano = h[nombreMano];
+      if (!codo || !mano) return;
+      const original = { x: codo.rotation.x, y: codo.rotation.y, z: codo.rotation.z };
+      let mejor = 0, mejorDistancia = Infinity;
+
+      for (const signo of [0.35, -0.35]) {
+        codo.rotation.set(original.x, original.y, original.z + signo);
+        clon.updateMatrixWorld(true);
+        const p = mano.getWorldPosition(new THREE.Vector3());
+        const centro = h.hips ? h.hips.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3();
+        const d = Math.hypot(p.x - centro.x, p.z - centro.z);
+        if (d < mejorDistancia) { mejorDistancia = d; mejor = signo; }
+      }
+      codo.rotation.set(original.x, original.y, original.z + mejor);
+      clon.updateMatrixWorld(true);
+    }
+
+    doblarCodo('leftLowerArm', 'leftHand');
+    doblarCodo('rightLowerArm', 'rightHand');
+
+    /* Hacia qué lado dobla la rodilla, medido igual. La rodilla humana sólo
+       dobla hacia atrás; equivocarse acá deja al personaje con las piernas
+       quebradas al revés, que es exactamente lo que pasaba al agacharse. */
+    /* Hacia qué lado hay que girar el hombro para que el brazo vaya al
+       FRENTE. Mismo método que con la rodilla: se prueba y se mide, porque el
+       signo depende de cómo orientó los huesos quien hizo el modelo. */
+    m.signoBrazo = -1;
+    if (h.rightUpperArm && h.rightHand && h.hips) {
+      const hombro = h.rightUpperArm;
+      const base = hombro.rotation.x;
+      let mejorZ = Infinity, mejorSigno = -1;
+      for (const signo of [1, -1]) {
+        hombro.rotation.x = base + signo * 1.2;
+        clon.updateMatrixWorld(true);
+        const mano = h.rightHand.getWorldPosition(new THREE.Vector3());
+        const cadera = h.hips.getWorldPosition(new THREE.Vector3());
+        // El modelo mira a -Z, así que "adelante" es Z más chico.
+        if (mano.z - cadera.z < mejorZ) { mejorZ = mano.z - cadera.z; mejorSigno = signo; }
+      }
+      hombro.rotation.x = base;
+      m.signoBrazo = mejorSigno;
+      clon.updateMatrixWorld(true);
+    }
+
+    m.signoRodilla = 1;
+    if (h.leftLowerLeg && h.leftFoot) {
+      const rodilla = h.leftLowerLeg;
+      const base = rodilla.rotation.x;
+      let mejorZ = -Infinity, mejorSigno = 1;
+      for (const signo of [1, -1]) {
+        rodilla.rotation.x = base + signo * 1.0;
+        clon.updateMatrixWorld(true);
+        const pie = h.leftFoot.getWorldPosition(new THREE.Vector3());
+        const cadera = h.hips.getWorldPosition(new THREE.Vector3());
+        // El pie tiene que irse hacia ATRÁS del cuerpo. En el modelo, "atrás"
+        // es +Z porque el VRM mira a -Z.
+        const haciaAtras = pie.z - cadera.z;
+        if (haciaAtras > mejorZ) { mejorZ = haciaAtras; mejorSigno = signo; }
+      }
+      rodilla.rotation.x = base;
+      m.signoRodilla = mejorSigno;
+      clon.updateMatrixWorld(true);
+    }
 
     // Guardar la postura de reposo: la animación suma sobre esto, nunca la
     // reemplaza. Si no, cada cuadro borraría la corrección de los brazos.
@@ -1249,7 +1463,11 @@ cargarModelo().then(function (llegó) {
 
 /* ── Cámara libre ──────────────────────────────────────────────────────── */
 let yaw = Math.PI, pitch = 0.22;
-const DISTANCIA = 9.5;
+/* Ajustables desde el panel. Dejan de ser constantes porque cada persona
+   quiere ver al personaje a distinta distancia: de lejos se entiende el
+   entorno, de cerca se ve mejor al propio muñeco. */
+let DISTANCIA = 9.5;
+let sensibilidadUsuario = 1;
 const PITCH_MIN = -1.35, PITCH_MAX = 1.35;
 
 const base = document.getElementById('base');
@@ -1258,12 +1476,16 @@ const puno = document.getElementById('puno');
 let dedoMover = null, origenX = 0, origenY = 0, ejeX = 0, ejeY = 0;
 let dedoMirar = null, ultimoX = 0, ultimoY = 0;
 const RADIO = 50, SENSIBILIDAD = 0.0055;
+function sens() { return SENSIBILIDAD * sensibilidadUsuario; }
 
 function esZonaDeMover(x) { return x < innerWidth * 0.5; }
 
 /** ¿El dedo empezó sobre un botón? Entonces no es ni caminar ni mirar. */
 function enBoton(t) {
-  return !!(t.target && t.target.closest && t.target.closest('.boton'));
+  if (!t.target || !t.target.closest) return false;
+  // También cuentan el engranaje y el panel de ajustes: si no, arrastrar un
+  // control deslizante giraría la cámara al mismo tiempo.
+  return !!t.target.closest('.boton, #engranaje, #ajustes');
 }
 
 addEventListener('touchstart', function (e) {
@@ -1295,8 +1517,8 @@ addEventListener('touchmove', function (e) {
       puno.style.left = (origenX + dx - 24) + 'px';
       puno.style.top = (origenY + dy - 24) + 'px';
     } else if (t.identifier === dedoMirar) {
-      yaw -= (t.clientX - ultimoX) * SENSIBILIDAD;
-      pitch += (t.clientY - ultimoY) * SENSIBILIDAD;
+      yaw -= (t.clientX - ultimoX) * sens();
+      pitch += (t.clientY - ultimoY) * sens();
       pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, pitch));
       ultimoX = t.clientX; ultimoY = t.clientY;
     }
@@ -1327,8 +1549,8 @@ render.domElement.addEventListener('mousedown', function (e) {
 addEventListener('mouseup', function () { arrastrando = false; });
 addEventListener('mousemove', function (e) {
   if (!arrastrando) return;
-  yaw -= (e.clientX - ratonX) * SENSIBILIDAD;
-  pitch += (e.clientY - ratonY) * SENSIBILIDAD;
+  yaw -= (e.clientX - ratonX) * sens();
+  pitch += (e.clientY - ratonY) * sens();
   pitch = Math.max(PITCH_MIN, Math.min(PITCH_MAX, pitch));
   ratonX = e.clientX; ratonY = e.clientY;
 });
@@ -1412,6 +1634,7 @@ socket.on('estado', function (lista) {
     r.rumboDestino = f[6];
     r.caminando = f[7];
     r.accion = f[8] || 0;
+    r.apunta = f[9] || 0;
   }
 
   // Alguien que ya no figura en el aviso se fue sin avisar.
@@ -1432,7 +1655,9 @@ function avisarPosicion(ahora, caminando) {
   socket.emit('mover', {
     x: jugador.position.x, y: jugador.position.y, z: jugador.position.z,
     rumbo: rumbo, caminando: caminando,
-    accion: nadando ? 3 : (enAire ? 1 : (agachado ? 2 : 0))
+    accion: tocando ? 4 : (nadando ? 3 : (enAire ? 1 : ((agachado || tomandoImpulso > 0) ? 2 : 0))),
+    // Redondeado: la precisión fina del ángulo no se nota y ocupa lugar.
+    apunta: Math.round((-pitch) * 100) / 100
   });
 }
 
@@ -1458,6 +1683,10 @@ function moverRemotos(dt) {
     r.muñeco.enAire = r.accion === 1;
     r.muñeco.agachado = r.accion === 2;
     r.muñeco.nadando = r.accion === 3;
+    // El gesto de los demás sube y baja con la misma suavidad que el propio.
+    r.muñeco.gesto = (r.muñeco.gesto || 0);
+    r.muñeco.gesto += ((r.accion === 4 ? 1 : 0) - r.muñeco.gesto) * Math.min(dt * 7, 1);
+    r.muñeco.apunta = r.apunta || 0;
     animarPaso(r.muñeco, r.caminando && recorrido > 0.001 ? 1 : 0, dt);
 
     r.cartel.position.set(g.position.x, g.position.y + 2.9, g.position.z);
@@ -1496,6 +1725,17 @@ const GRAVEDAD = -24;
 const IMPULSO_SALTO = 8.2;
 const PROFUNDIDAD_NADO = 1.1;    // más hondo que esto, flota en vez de caminar
 
+/* Tocar: el brazo se levanta hacia donde estás mirando y se queda ahí
+   mientras mantengas el botón.
+
+   `tocando` es lo que quiere la persona; `gesto` es cuánto de eso está
+   aplicado, que sube y baja despacio. Separar las dos cosas es lo que hace
+   que el brazo suba con peso en vez de aparecer estirado de golpe. */
+let tocando = false;
+let gesto = 0;
+
+function tocar(v) { tocando = v; }
+
 let velocidadY = 0;
 let enAire = false;
 let agachado = false;
@@ -1503,11 +1743,25 @@ let enAgua = false;
 let nadando = false;
 const normalSuave = new THREE.Vector3(0, 1, 0);
 
+/* Saltar en dos tiempos: primero el cuerpo se agacha para tomar impulso y
+   recién después despega.
+
+   Antes el personaje salía disparado desde parado, y eso se ve mal porque no
+   es como salta nadie: sin flexionar no hay de dónde empujar. Son 130
+   milisegundos, apenas perceptibles como espera, pero es lo que hace que el
+   salto se lea como un salto. */
+const ESPERA_IMPULSO = 0.13;
+let tomandoImpulso = 0;
+
 function saltar() {
   // Sólo desde el piso: sin esta comprobación se podría saltar en el aire una
   // y otra vez y subir al cielo.
-  if (enAire || nadando) return;
-  velocidadY = IMPULSO_SALTO * (agachado ? 0.72 : 1);
+  if (enAire || nadando || tomandoImpulso > 0) return;
+  tomandoImpulso = ESPERA_IMPULSO;
+}
+
+function despegar() {
+  velocidadY = IMPULSO_SALTO;
   enAire = true;
 }
 
@@ -1531,13 +1785,94 @@ btnAgachar.addEventListener('touchcancel', function () { agacharse(false); }, { 
 btnAgachar.addEventListener('mousedown', function (e) { e.preventDefault(); agacharse(true); });
 addEventListener('mouseup', function () { if (agachado) agacharse(false); });
 
+/* Sostenido, igual que agacharse: mientras el dedo esté apoyado el brazo se
+   queda arriba. Que fuera un toque suelto era el problema — no se podía
+   "mantener la mano" contra nada. */
+const btnTocar = document.getElementById('tocar');
+function marcarTocar(v) { tocando = v; btnTocar.classList.toggle('on', v); }
+btnTocar.addEventListener('touchstart', function (e) { e.preventDefault(); marcarTocar(true); }, { passive: false });
+btnTocar.addEventListener('touchend', function (e) { e.preventDefault(); marcarTocar(false); }, { passive: false });
+btnTocar.addEventListener('touchcancel', function () { marcarTocar(false); }, { passive: true });
+btnTocar.addEventListener('mousedown', function (e) { e.preventDefault(); marcarTocar(true); });
+addEventListener('mouseup', function () { if (tocando) marcarTocar(false); });
+
 addEventListener('keydown', function (e) {
   if (e.code === 'Space') { e.preventDefault(); saltar(); }
+  if (e.code === 'KeyE' || e.code === 'KeyF') marcarTocar(true);
   if (e.code === 'ShiftLeft' || e.code === 'KeyC') agacharse(true);
 });
 addEventListener('keyup', function (e) {
   if (e.code === 'ShiftLeft' || e.code === 'KeyC') agacharse(false);
+  if (e.code === 'KeyE' || e.code === 'KeyF') marcarTocar(false);
 });
+
+/* ── Ajustes ───────────────────────────────────────────────────────────────
+   Se guardan en el teléfono para no tener que reconfigurarlos en cada visita.
+   Dentro de try/catch porque en algunos navegadores en modo privado guardar
+   lanza error, y perder los ajustes no puede impedir jugar. */
+const panelAjustes = document.getElementById('ajustes');
+const sDistancia = document.getElementById('sDistancia');
+const sSensibilidad = document.getElementById('sSensibilidad');
+const vDistancia = document.getElementById('vDistancia');
+const vSensibilidad = document.getElementById('vSensibilidad');
+
+document.getElementById('engranaje').addEventListener('click', function () {
+  panelAjustes.classList.toggle('abierto');
+});
+
+// Tocar fuera del panel lo cierra: en un teléfono, un panel abierto tapa media
+// pantalla y buscar una crucecita chica es incómodo.
+addEventListener('pointerdown', function (e) {
+  if (!panelAjustes.classList.contains('abierto')) return;
+  if (panelAjustes.contains(e.target) || e.target.id === 'engranaje') return;
+  panelAjustes.classList.remove('abierto');
+});
+
+function guardarAjustes() {
+  try {
+    localStorage.setItem('puebloCero.distancia', String(DISTANCIA));
+    localStorage.setItem('puebloCero.sensibilidad', String(sensibilidadUsuario));
+  } catch (_) { /* modo privado: se juega igual, sin recordar */ }
+}
+
+function aplicarDistancia(v) {
+  DISTANCIA = v;
+  vDistancia.textContent = v.toFixed(1);
+  sDistancia.value = String(v);
+}
+function aplicarSensibilidad(v) {
+  sensibilidadUsuario = v;
+  vSensibilidad.textContent = v.toFixed(1);
+  sSensibilidad.value = String(v);
+}
+
+sDistancia.addEventListener('input', function () {
+  aplicarDistancia(parseFloat(sDistancia.value));
+  guardarAjustes();
+});
+sSensibilidad.addEventListener('input', function () {
+  aplicarSensibilidad(parseFloat(sSensibilidad.value));
+  guardarAjustes();
+});
+
+// Los sliders viven sobre la zona de mirar: sin frenar el evento acá, mover
+// uno también giraría la cámara.
+[sDistancia, sSensibilidad].forEach(function (el) {
+  el.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+  el.addEventListener('touchmove', function (e) { e.stopPropagation(); }, { passive: true });
+});
+
+(function cargarAjustes() {
+  try {
+    const d = parseFloat(localStorage.getItem('puebloCero.distancia'));
+    const s2 = parseFloat(localStorage.getItem('puebloCero.sensibilidad'));
+    aplicarDistancia(isFinite(d) && d >= 2.5 && d <= 12 ? d : 9.5);
+    aplicarSensibilidad(isFinite(s2) && s2 >= 0.4 && s2 <= 2.2 ? s2 : 1);
+  } catch (_) {
+    aplicarDistancia(9.5);
+    aplicarSensibilidad(1);
+  }
+})();
 
 /* ── Bucle ─────────────────────────────────────────────────────────────── */
 const VELOCIDAD = 7.5, LIMITE = 105;
@@ -1597,15 +1932,33 @@ function bucle(ahora) {
     // Ojo: ya no se toca `jugador.rotation.y`. La orientación final la arma
     // el cuaternión de más abajo, que combina rumbo e inclinación del suelo.
 
-    yo.enAire = enAire; yo.agachado = agachado; yo.nadando = nadando;
+    yo.enAire = enAire; yo.nadando = nadando; yo.gesto = gesto;
+    // Hacia dónde apunta el brazo: lo dice la cámara. Mirando al cielo el
+    // brazo sube; mirando al piso, baja. Es lo que convierte "golpear" en
+    // "señalar o tocar lo que estás mirando".
+    yo.apunta = -pitch;
+    // Tomar impulso usa la misma pose que agacharse: es exactamente eso.
+    yo.agachado = agachado || tomandoImpulso > 0;
     animarPaso(yo, fuerza, dt);
   } else {
-    yo.enAire = enAire; yo.agachado = agachado; yo.nadando = nadando;
+    yo.enAire = enAire; yo.nadando = nadando; yo.gesto = gesto;
+    yo.apunta = -pitch;
+    yo.agachado = agachado || tomandoImpulso > 0;
     animarPaso(yo, 0, dt);
   }
 
   jugador.position.x = Math.max(-LIMITE, Math.min(LIMITE, jugador.position.x));
   jugador.position.z = Math.max(-LIMITE, Math.min(LIMITE, jugador.position.z));
+
+  // El brazo sube y baja despacio hacia lo que se pidió, en vez de saltar.
+  gesto += ((tocando ? 1 : 0) - gesto) * Math.min(dt * 7, 1);
+  if (gesto < 0.002) gesto = 0;
+
+  // Tomar impulso antes de despegar.
+  if (tomandoImpulso > 0) {
+    tomandoImpulso -= dt;
+    if (tomandoImpulso <= 0) { tomandoImpulso = 0; despegar(); }
+  }
 
   /* ── Suelo, agua y salto ─────────────────────────────────────────────── */
   const fondo = alturaEn(jugador.position.x, jugador.position.z);
