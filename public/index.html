@@ -31,6 +31,16 @@
     opacity: 0; transition: opacity .18s ease; text-align: center; max-width: 60vw;
   }
   #aviso.visible { opacity: 1 }
+
+  /* Avisos de carga. Antes los fallos iban a la consola del navegador, que en
+     un teléfono nadie mira: el mundo aparecía sin árboles y no había forma de
+     saber por qué. */
+  #diagnostico {
+    position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0));
+    max-width: 74vw; font-size: 11px; line-height: 1.5; letter-spacing: .02em;
+    color: #ffd9a0; text-shadow: 0 1px 3px rgba(0,0,0,.9);
+    pointer-events: none; white-space: pre-line;
+  }
   #aviso b { color: var(--centro); font-weight: 600 }
 
   #base, #puno { position: fixed; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .15s ease }
@@ -145,6 +155,7 @@
 <div id="estado"><span id="lugar">Pueblo Cero</span><span id="plata">$0</span></div>
 <div id="conexion">conectando…</div>
 <div id="aviso"></div>
+<div id="diagnostico"></div>
 <button id="saltar" class="boton">Saltar</button>
 <button id="agachar" class="boton">Agachar</button>
 <button id="tocar" class="boton">Tocar</button>
@@ -528,36 +539,68 @@ const ARCHIVOS_NATURALEZA = {
 
 const aux2 = new THREE.Object3D();
 
+function avisar(texto) {
+  const d = document.getElementById('diagnostico');
+  // El texto de "cargando" se pisa con el primer error: mezclarlos confundiría.
+  if (d.textContent.indexOf('Cargando') === 0) d.textContent = '';
+  d.textContent = (d.textContent ? d.textContent + '\n' : '') + texto;
+  console.warn(texto);
+}
+
 /**
  * Saca de un archivo FBX sus variantes utilizables.
  *
- * Los archivos traen los modelos con nombre (NormalTree_1, _2...) mezclados
- * con geometrías sueltas de trabajo (Cube.031, Cylinder.002) que no hay que
- * plantar. Filtrar por el nombre es lo que separa una cosa de la otra.
+ * Se recorren los hijos de primer nivel en vez de buscar mallas por nombre.
+ * El motivo: un modelo puede venir como una malla suelta o como un grupo con
+ * varias mallas adentro (tronco y hojas por separado), y la versión anterior
+ * sólo contemplaba el primer caso — si el archivo venía del segundo modo, no
+ * encontraba nada y el bosque quedaba vacío sin decir por qué.
+ *
+ * Si el filtro por nombre no encuentra nada, se toma todo lo que tenga
+ * geometría. Más vale un bosque con alguna pieza de más que ninguno.
  */
 function variantesDe(raiz, prefijo) {
-  const encontradas = [];
+  const porNombre = [];
   raiz.traverse(function (o) {
-    if (!o.isMesh || !o.geometry) return;
-    const nombre = o.name || '';
-    if (prefijo) { if (nombre.indexOf(prefijo) !== 0) return; }
-    else if (nombre.indexOf('Plane.') === 0 || nombre.indexOf('Cube.') === 0) return;
-    encontradas.push(o);
+    if (prefijo && o.name && o.name.indexOf(prefijo) === 0) porNombre.push(o);
   });
-  return encontradas;
+  if (porNombre.length) return porNombre;
+
+  // Sin coincidencias por nombre: cualquier hijo de primer nivel que tenga
+  // algo dibujable adentro.
+  const sueltos = [];
+  raiz.children.forEach(function (o) {
+    let tieneMalla = false;
+    o.traverse(function (n) { if (n.isMesh && n.geometry) tieneMalla = true; });
+    if (tieneMalla) sueltos.push(o);
+  });
+  return sueltos;
+}
+
+/** Todas las mallas de una variante, con su transformación propia. */
+function mallasDe(objeto) {
+  const lista = [];
+  objeto.updateWorldMatrix(true, true);
+  const inversa = new THREE.Matrix4().copy(objeto.matrixWorld).invert();
+  objeto.traverse(function (n) {
+    if (!n.isMesh || !n.geometry) return;
+    // La posición de cada malla RESPECTO de su variante. Sin esto, un árbol
+    // hecho de tronco y hojas se plantaría con las hojas en el origen del
+    // mapa y el tronco en su lugar.
+    const relativa = new THREE.Matrix4().multiplyMatrices(inversa, n.matrixWorld);
+    lista.push({ geometria: n.geometry, material: n.material, matriz: relativa });
+  });
+  return lista;
 }
 
 function plantarEspecie(nombreEspecie, raiz) {
   const conf = ARCHIVOS_NATURALEZA[nombreEspecie];
   const variantes = variantesDe(raiz, conf.prefijo);
   if (!variantes.length) {
-    console.warn('Sin variantes utilizables en ' + conf.url);
+    avisar('Sin modelos utilizables en ' + conf.url);
     return;
   }
 
-  // Escala común: los modelos vienen en centímetros y el mundo está en metros.
-  // Se mide una variante y se ajusta, en vez de confiar en un número fijo que
-  // dependería de cómo lo exportó cada autor.
   const caja = new THREE.Box3().setFromObject(variantes[0]);
   const altoOriginal = Math.max(caja.max.y - caja.min.y, 0.001);
   const factor = conf.alto / altoOriginal;
@@ -565,46 +608,75 @@ function plantarEspecie(nombreEspecie, raiz) {
   const deEsta = SIEMBRA.filter(function (p) { return p.especie === nombreEspecie; });
   if (!deEsta.length) return;
 
+  let piezas = 0;
+  const auxMatriz = new THREE.Matrix4();
+
   for (let v = 0; v < variantes.length; v++) {
-    const modelo = variantes[v];
+    const mallas = mallasDe(variantes[v]);
     const mios = deEsta.filter(function (p) { return p.variante % variantes.length === v; });
-    if (!mios.length) continue;
+    if (!mios.length || !mallas.length) continue;
 
-    // Doble cara: las hojas de estos modelos son planos sueltos, y sin esto
-    // desaparecen al mirarlas desde atrás.
-    const mats = Array.isArray(modelo.material) ? modelo.material : [modelo.material];
-    for (let m = 0; m < mats.length; m++) if (mats[m]) mats[m].side = THREE.DoubleSide;
+    for (let mm = 0; mm < mallas.length; mm++) {
+      const pieza = mallas[mm];
 
-    const im = new THREE.InstancedMesh(modelo.geometry, modelo.material, mios.length);
-    im.castShadow = true;
-    im.receiveShadow = true;
+      // Doble cara: las hojas son planos sueltos y sin esto desaparecen al
+      // mirarlas desde atrás.
+      const mats = Array.isArray(pieza.material) ? pieza.material : [pieza.material];
+      for (let k = 0; k < mats.length; k++) if (mats[k]) mats[k].side = THREE.DoubleSide;
 
-    for (let i = 0; i < mios.length; i++) {
-      const p = mios[i];
-      aux2.position.set(p.x, p.y, p.z);
-      aux2.rotation.set(0, p.giro, 0);
-      aux2.scale.setScalar(factor * p.escala);
-      aux2.updateMatrix();
-      im.setMatrixAt(i, aux2.matrix);
+      const im = new THREE.InstancedMesh(pieza.geometria, pieza.material, mios.length);
+      im.castShadow = true;
+      im.receiveShadow = true;
+
+      for (let i = 0; i < mios.length; i++) {
+        const p = mios[i];
+        aux2.position.set(p.x, p.y, p.z);
+        aux2.rotation.set(0, p.giro, 0);
+        aux2.scale.setScalar(factor * p.escala);
+        aux2.updateMatrix();
+        // Primero dónde va la planta, después dónde va esta pieza dentro de
+        // la planta. El orden importa: al revés, cada hoja se plantaría sola.
+        auxMatriz.multiplyMatrices(aux2.matrix, pieza.matriz);
+        im.setMatrixAt(i, auxMatriz);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      escena.add(im);
+      piezas++;
     }
-    im.instanceMatrix.needsUpdate = true;
-    escena.add(im);
   }
+
+  if (!piezas) avisar('No se plantó nada de ' + nombreEspecie);
 }
 
 function cargarNaturaleza() {
+  let pendientes = Object.keys(ARCHIVOS_NATURALEZA).length;
+  const d = document.getElementById('diagnostico');
+  d.textContent = 'Cargando vegetación…';
+
+  function terminó() {
+    pendientes--;
+    // Cuando todas respondieron, se borra el "cargando" pero se conservan los
+    // avisos de error: son justamente lo que hay que leer.
+    if (pendientes <= 0 && d.textContent.indexOf('Cargando') === 0) d.textContent = '';
+  }
+
   if (typeof THREE.FBXLoader === 'undefined') {
-    console.warn('Sin FBXLoader: el mundo queda sin vegetación.');
+    d.textContent = '';
+    avisar('No cargó el lector de FBX.\nRevisá la conexión: viene de unpkg.com');
     return;
   }
   const cargador = new THREE.FBXLoader();
   Object.keys(ARCHIVOS_NATURALEZA).forEach(function (especie) {
     cargador.load(
       ARCHIVOS_NATURALEZA[especie].url,
-      function (raiz) { plantarEspecie(especie, raiz); },
+      function (raiz) {
+        try { plantarEspecie(especie, raiz); }
+        catch (e) { avisar('Error plantando ' + especie + ': ' + e.message); }
+        terminó();
+      },
       undefined,
       // Que falte una especie no puede dejar el mundo sin las demás.
-      function (e) { console.warn('No se pudo cargar ' + especie, e && e.message ? e.message : ''); }
+      function () { avisar('No se encontró ' + ARCHIVOS_NATURALEZA[especie].url); terminó(); }
     );
   });
 }
