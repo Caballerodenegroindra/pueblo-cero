@@ -35,6 +35,15 @@
   /* Avisos de carga. Antes los fallos iban a la consola del navegador, que en
      un teléfono nadie mira: el mundo aparecía sin árboles y no había forma de
      saber por qué. */
+  /* Contador de cuadros. Chico y arriba: si el juego se traba, es lo primero
+     que hay que mirar, y no sirve tener que abrir un menú para verlo. */
+  #fps {
+    position: fixed; top: calc(10px + env(safe-area-inset-top, 0)); right: 62px;
+    font-size: 11px; letter-spacing: .06em; opacity: .5; display: none;
+    text-shadow: 0 1px 3px rgba(0,0,0,.9); pointer-events: none;
+  }
+  body.jugando #fps { display: block }
+
   #diagnostico {
     position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0));
     max-width: 74vw; font-size: 11px; line-height: 1.5; letter-spacing: .02em;
@@ -156,6 +165,7 @@
 <div id="conexion">conectando…</div>
 <div id="aviso"></div>
 <div id="diagnostico"></div>
+<div id="fps"></div>
 <button id="saltar" class="boton">Saltar</button>
 <button id="agachar" class="boton">Agachar</button>
 <button id="tocar" class="boton">Tocar</button>
@@ -170,6 +180,13 @@
   <div class="campo">
     <label>Sensibilidad al mirar <span id="vSensibilidad">1.0</span></label>
     <input id="sSensibilidad" type="range" min="0.4" max="2.2" step="0.1" value="1">
+  </div>
+  <div class="campo">
+    <label>Calidad <span id="vCalidad">Media</span></label>
+    <input id="sCalidad" type="range" min="0" max="2" step="1" value="1">
+  </div>
+  <div class="campo" style="margin-top:-4px">
+    <label style="opacity:.55;font-size:11px">Cuadros por segundo <span id="vFps">—</span></label>
   </div>
 </div>
 <div id="base"></div>
@@ -688,26 +705,56 @@ function cargarNaturaleza() {
   }
 
   const cargador = new THREE.GLTFLoader();
+
+  /* Antes se avisaba "No se encontró" ante CUALQUIER fallo, y eso mandaba a
+     buscar el problema donde no estaba: el archivo podía estar perfectamente
+     en el servidor y fallar al interpretarlo.
+
+     Ahora se comprueba primero con una petición propia —que sí distingue un
+     404 de un archivo corrupto— y recién después se carga. El aviso dice qué
+     pasó de verdad. */
   Object.keys(ARCHIVOS_NATURALEZA).forEach(function (especie) {
-    try {
-    cargador.load(
-      ARCHIVOS_NATURALEZA[especie].url,
-      function (glb) {
+    const url = ARCHIVOS_NATURALEZA[especie].url;
+
+    fetch(url).then(function (r) {
+      if (!r.ok) {
+        avisar(especie + ': el servidor respondió ' + r.status);
+        terminó();
+        return null;
+      }
+      return r.arrayBuffer();
+    }).then(function (buf) {
+      if (!buf) return;
+
+      if (buf.byteLength < 100) {
+        avisar(especie + ': el archivo llegó vacío (' + buf.byteLength + ' bytes)');
+        terminó();
+        return;
+      }
+
+      // ¿Es realmente un GLB? Los primeros cuatro bytes deben decir "glTF".
+      // Si el servidor devolvió una página de error con código 200, acá se ve.
+      const firma = new Uint8Array(buf, 0, 4);
+      const texto = String.fromCharCode(firma[0], firma[1], firma[2], firma[3]);
+      if (texto !== 'glTF') {
+        avisar(especie + ': no es un GLB (empieza con "' + texto + '")');
+        terminó();
+        return;
+      }
+
+      // Interpretar lo ya descargado, en vez de volver a pedirlo.
+      cargador.parse(buf, '', function (glb) {
         try { plantarEspecie(especie, glb.scene); }
         catch (e) { avisar('Error plantando ' + especie + ': ' + e.message); }
         terminó();
-      },
-      undefined,
-      // Que falte una especie no puede dejar el mundo sin las demás.
-      function () { avisar('No se encontró ' + ARCHIVOS_NATURALEZA[especie].url); terminó(); }
-    );
-    } catch (e) {
-      // Red de seguridad: si el lector lanzara antes de llamar a ninguna de
-      // sus dos respuestas, la carga quedaría colgada en silencio. Era
-      // exactamente lo que pasaba con el lector anterior.
-      avisar('Falló al abrir ' + especie + ': ' + e.message);
+      }, function (e) {
+        avisar(especie + ': el lector lo rechazó — ' + (e && e.message ? e.message : 'sin detalle'));
+        terminó();
+      });
+    }).catch(function (e) {
+      avisar(especie + ': ' + (e && e.message ? e.message : 'falló la descarga'));
       terminó();
-    }
+    });
   });
 }
 cargarNaturaleza();
@@ -1908,6 +1955,80 @@ addEventListener('keyup', function (e) {
   if (e.code === 'KeyE' || e.code === 'KeyF') marcarTocar(false);
 });
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   CALIDAD Y RENDIMIENTO
+
+   Lo que traba un juego así no es "el navegador": WebGL usa la tarjeta gráfica
+   igual que un juego nativo. Lo que cuesta es la escena, y son tres cosas
+   concretas, en este orden:
+
+     1. Las SOMBRAS. Dibujan el mundo entero una segunda vez. Apagarlas suele
+        duplicar los cuadros por segundo en un teléfono modesto.
+     2. La RESOLUCIÓN. Un teléfono con pantalla densa puede estar dibujando
+        cuatro veces más píxeles de los que hacen falta.
+     3. La DISTANCIA de visión. Cuanto más lejos se ve, más árboles hay que
+        dibujar.
+
+   Los tres niveles de calidad mueven esas tres cosas juntas. Y hay un
+   contador de cuadros a la vista para que la decisión no sea a ciegas.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+const CALIDADES = [
+  { nombre: 'Baja',  sombras: false, pixeles: 1.0, niebla: [30, 80] },
+  { nombre: 'Media', sombras: true,  pixeles: 1.5, niebla: [55, 150] },
+  { nombre: 'Alta',  sombras: true,  pixeles: 2.0, niebla: [80, 220] }
+];
+let calidad = 1;
+
+function aplicarCalidad(nivel) {
+  calidad = Math.max(0, Math.min(2, nivel));
+  const c = CALIDADES[calidad];
+
+  render.shadowMap.enabled = c.sombras;
+  // Los materiales ya compilados guardan si usan sombras: sin avisarles, el
+  // cambio no se ve hasta recargar la página.
+  escena.traverse(function (o) {
+    if (o.material) {
+      const ms = Array.isArray(o.material) ? o.material : [o.material];
+      ms.forEach(function (m) { m.needsUpdate = true; });
+    }
+  });
+
+  render.setPixelRatio(Math.min(devicePixelRatio, c.pixeles));
+  escena.fog.near = c.niebla[0];
+  escena.fog.far = c.niebla[1];
+  camara.far = c.niebla[1] * 2;
+  camara.updateProjectionMatrix();
+
+  const v = document.getElementById('vCalidad');
+  if (v) v.textContent = c.nombre;
+  const s = document.getElementById('sCalidad');
+  if (s) s.value = String(calidad);
+}
+
+/* Medidor de cuadros. Promedia un segundo entero: mostrar el valor de cada
+   cuadro daría un número saltando tanto que no se podría leer. */
+const panelFps = document.getElementById('fps');
+const etiquetaFps = document.getElementById('vFps');
+let cuadros = 0, desdeFps = performance.now(), fps = 0;
+let avisadoLento = false;
+
+function contarCuadro(ahora) {
+  cuadros++;
+  if (ahora - desdeFps < 1000) return;
+  fps = Math.round(cuadros * 1000 / (ahora - desdeFps));
+  cuadros = 0; desdeFps = ahora;
+  panelFps.textContent = fps + ' fps';
+  if (etiquetaFps) etiquetaFps.textContent = fps;
+
+  // Aviso una sola vez: si va lento, se dice qué hacer en vez de dejar que la
+  // persona concluya que "el navegador no sirve".
+  if (!avisadoLento && fps < 22 && calidad > 0) {
+    avisadoLento = true;
+    avisar('Va lento (' + fps + ' fps).\nProbá bajar la calidad en el engranaje.');
+  }
+}
+
 /* ── Ajustes ───────────────────────────────────────────────────────────────
    Se guardan en el teléfono para no tener que reconfigurarlos en cada visita.
    Dentro de try/catch porque en algunos navegadores en modo privado guardar
@@ -1934,6 +2055,7 @@ function guardarAjustes() {
   try {
     localStorage.setItem('puebloCero.distancia', String(DISTANCIA));
     localStorage.setItem('puebloCero.sensibilidad', String(sensibilidadUsuario));
+    localStorage.setItem('puebloCero.calidad', String(calidad));
   } catch (_) { /* modo privado: se juega igual, sin recordar */ }
 }
 
@@ -1957,6 +2079,17 @@ sSensibilidad.addEventListener('input', function () {
   guardarAjustes();
 });
 
+const sCalidad = document.getElementById('sCalidad');
+sCalidad.addEventListener('input', function () {
+  aplicarCalidad(parseInt(sCalidad.value, 10));
+  avisadoLento = false;      // tras cambiar, se vuelve a evaluar
+  guardarAjustes();
+});
+[sCalidad].forEach(function (el) {
+  el.addEventListener('touchstart', function (e) { e.stopPropagation(); }, { passive: true });
+  el.addEventListener('touchmove', function (e) { e.stopPropagation(); }, { passive: true });
+});
+
 // Los sliders viven sobre la zona de mirar: sin frenar el evento acá, mover
 // uno también giraría la cámara.
 [sDistancia, sSensibilidad].forEach(function (el) {
@@ -1970,9 +2103,16 @@ sSensibilidad.addEventListener('input', function () {
     const s2 = parseFloat(localStorage.getItem('puebloCero.sensibilidad'));
     aplicarDistancia(isFinite(d) && d >= 2.5 && d <= 12 ? d : 9.5);
     aplicarSensibilidad(isFinite(s2) && s2 >= 0.4 && s2 <= 2.2 ? s2 : 1);
+
+    const q = parseInt(localStorage.getItem('puebloCero.calidad'), 10);
+    // Sin preferencia guardada, se arranca por el nivel medio en vez de
+    // adivinar: un teléfono potente no gana nada y uno modesto ya tiene el
+    // aviso y el control para bajar.
+    aplicarCalidad(isFinite(q) ? q : 1);
   } catch (_) {
     aplicarDistancia(9.5);
     aplicarSensibilidad(1);
+    aplicarCalidad(1);
   }
 })();
 
@@ -2151,6 +2291,7 @@ function bucle(ahora) {
   }
 
   render.render(escena, camara);
+  contarCuadro(ahora);
 }
 requestAnimationFrame(bucle);
 
